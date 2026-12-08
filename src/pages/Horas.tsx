@@ -34,6 +34,7 @@ import { fetchClientContracts } from '@/services/contratos'
 import type { ClientContract } from '@/services/contratos'
 import { contratoDoCliente, contrastarComContrato } from '@/lib/contrato-contraste'
 import { ContratosResumoEstouro } from '@/components/horas/ContratosResumoEstouro'
+import { SeloVisitasEstouro } from '@/components/horas/SeloVisitasEstouro'
 
 type PeriodPreset =
   | 'este-mes'
@@ -409,6 +410,9 @@ export default function Horas() {
 
       {/* CONTRATOS: resumo dos clientes acima do contratado (admin e colaborador) */}
       <ContratosResumoEstouro contratos={contratos} mediaMensalPorCliente={mediaMensalPorCliente} />
+
+      {/* CONTRATOS DE VISITAS: clientes que demandaram além das fixas / estouraram o total */}
+      <SeloVisitasEstouro startDate={range.startDate} endDate={range.endDate} />
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5">
