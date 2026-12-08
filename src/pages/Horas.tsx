@@ -266,10 +266,11 @@ export default function Horas() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Horas Trabalhadas
+            Horas / Visitas
           </h1>
           <p className="text-sm text-slate-500 mt-0.5 font-medium">
-            Lançamentos de tempo por ticket do Movidesk (chamados resolvidos)
+            Lançamentos de tempo por ticket do Movidesk (chamados resolvidos) e contratos de horas e
+            de visitas
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -409,7 +410,11 @@ export default function Horas() {
       </div>
 
       {/* CONTRATOS: resumo dos clientes acima do contratado (admin e colaborador) */}
-      <ContratosResumoEstouro contratos={contratos} mediaMensalPorCliente={mediaMensalPorCliente} />
+      <ContratosResumoEstouro
+        contratos={contratos}
+        mediaMensalPorCliente={mediaMensalPorCliente}
+        titulo="Contratos de horas acima do contratado"
+      />
 
       {/* CONTRATOS DE VISITAS: clientes que demandaram além das fixas / estouraram o total */}
       <SeloVisitasEstouro startDate={range.startDate} endDate={range.endDate} />
