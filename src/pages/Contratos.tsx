@@ -3,11 +3,14 @@ import { RefreshCw, FileClock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ContratosPanel } from '@/components/horas/ContratosPanel'
 import { ContratosVisitasPanel } from '@/components/horas/ContratosVisitasPanel'
+import { TecnicosCampoPanel } from '@/components/horas/TecnicosCampoPanel'
 import { fetchClientContracts } from '@/services/contratos'
 import type { ClientContract } from '@/services/contratos'
 import { fetchClientVisitContracts } from '@/services/contratos-visitas'
 import type { ClientVisitContract } from '@/services/contratos-visitas'
 import { fetchTimeLogs } from '@/services/horas'
+import { fetchFieldTechnicians } from '@/services/field-tecnicos'
+import type { FieldTechnician } from '@/services/field-tecnicos'
 import { fetchSupportRecords } from '@/services/support'
 import type { SupportRecord } from '@/types/support'
 import { traduzirErro } from '@/lib/erros'
@@ -21,6 +24,7 @@ import { AlertCircle } from 'lucide-react'
 export default function Contratos() {
   const [contratos, setContratos] = useState<ClientContract[]>([])
   const [contratosVisitas, setContratosVisitas] = useState<ClientVisitContract[]>([])
+  const [tecnicosCampo, setTecnicosCampo] = useState<FieldTechnician[]>([])
   const [clientesSugeridos, setClientesSugeridos] = useState<string[]>([])
   /** Chamados de todo o histórico — contagem de visitas respeita o período escolhido no painel. */
   const [records, setRecords] = useState<SupportRecord[]>([])
@@ -33,14 +37,16 @@ export default function Contratos() {
     else setLoading(true)
     setError(null)
     try {
-      const [lista, listaVisitas, logs, chamados] = await Promise.all([
+      const [lista, listaVisitas, tecnicos, logs, chamados] = await Promise.all([
         fetchClientContracts(),
         fetchClientVisitContracts().catch(() => [] as ClientVisitContract[]),
+        fetchFieldTechnicians().catch(() => [] as FieldTechnician[]),
         fetchTimeLogs().catch(() => []), // sugestões são opcionais — falha não bloqueia o painel
         fetchSupportRecords().catch(() => [] as SupportRecord[]),
       ])
       setContratos(lista)
       setContratosVisitas(listaVisitas)
+      setTecnicosCampo(tecnicos)
       setRecords(chamados)
       const nomes = new Set<string>()
       for (const log of logs) {
@@ -117,10 +123,18 @@ export default function Contratos() {
         />
       )}
 
+      {/* TÉCNICOS DE CAMPO — lista que alimenta a régua de visitas */}
+      <TecnicosCampoPanel
+        tecnicos={tecnicosCampo}
+        onRecarregar={() => carregar(true)}
+        records={records}
+      />
+
       {/* CONTRATOS DE VISITAS — mesmo padrão do painel de horas */}
       <ContratosVisitasPanel
         contratos={contratosVisitas}
         records={records}
+        tecnicosCampo={tecnicosCampo.filter((t) => t.ativo !== false).map((t) => t.tecnico)}
         onRecarregar={() => carregar(true)}
         clientesSugeridos={clientesSugeridos}
       />

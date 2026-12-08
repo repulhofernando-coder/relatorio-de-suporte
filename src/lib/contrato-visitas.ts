@@ -1,11 +1,18 @@
 import { normalizarBuscaNome } from '@/lib/busca-horas'
+import { normalizeDepartamento } from '@/types/support'
 import type { ClientVisitContract } from '@/services/contratos-visitas'
 
 /**
  * Contraste do consumo de visitas do cliente no período com o contrato de
- * visitas (tabela client_visit_contracts). A contagem considera QUALQUER
- * chamado cujo TIPO contenha "visita" (case/acento-insensível) — grafias reais
- * do banco como "Visitas Fixas" e "Visita Infraestrutura." todas casam.
+ * visitas (tabela client_visit_contracts).
+ *
+ * RÉGUA NOVA (aprovada com o usuário, substitui a régua por tipo_chamado):
+ * um chamado conta como VISITA quando o DEPARTAMENTO do chamado é "Campo" E
+ * o TÉCNICO do chamado está na lista de Técnicos de Campo cadastrada
+ * (tabela field_technicians). Técnicos fora da lista não contam, mesmo que o
+ * chamado seja da fila Campo. Não existe coluna de status na base (só
+ * sla_status), então NÃO há filtro de status concluído — todo chamado de
+ * Campo com técnico da lista conta.
  *
  * Regra de alerta (aprovada), igual aos contratos de horas:
  * - verde: dentro das visitas fixas;
@@ -15,8 +22,7 @@ import type { ClientVisitContract } from '@/services/contratos-visitas'
  *
  * Fonte única de contagem: support_records (chamados). O tipo de chamado não
  * existe em time_logs (a tabela de horas não tem tipo), então não há dupla
- * contagem possível — mesma régua do painel de horas, que cruza chamados em
- * support_records com lançamentos em time_logs.
+ * contagem possível — NUNCA somar time_logs aqui.
  */
 
 export type NivelAlertaVisitas = 'verde' | 'amarelo' | 'vermelho'
@@ -34,10 +40,30 @@ export interface ContrasteVisitas {
   texto: string
 }
 
-/** true quando o tipo do chamado é uma visita (contém "visita", sem acentos). */
-export function ehChamadoDeVisita(tipoChamado: string | null | undefined): boolean {
-  const tipo = normalizarBuscaNome(tipoChamado)
-  return tipo.includes('visita')
+/**
+ * true quando o departamento do chamado é a fila "Campo" — MESMA normalização
+ * de acento/caixa/prefixos ("04. Campo") usada no sistema inteiro
+ * (normalizeDepartamento).
+ */
+export function ehChamadoDeCampo(departamento: string | null | undefined): boolean {
+  return normalizeDepartamento(departamento) === 'Campo'
+}
+
+/**
+ * true quando o técnico está na lista de Técnicos de Campo cadastrada
+ * (casamento tolerante: igual sem acentos/caixa ou contido de um lado para o
+ * outro, MESMA régua dos nomes de cliente).
+ */
+export function tecnicoPertenceAoCampo(
+  tecnico: string | null | undefined,
+  tecnicosCampo: readonly string[],
+): boolean {
+  const alvo = normalizarBuscaNome(tecnico)
+  if (!alvo) return false
+  return tecnicosCampo.some((t) => {
+    const nome = normalizarBuscaNome(t)
+    return nome !== '' && (nome === alvo || nome.includes(alvo) || alvo.includes(nome))
+  })
 }
 
 /**
@@ -102,15 +128,17 @@ export function contrastarVisitas(
 
 /**
  * Conta as visitas por cliente no período: agrupa os registros de suporte
- * (já filtrados pela tela) cujo tipo contém "visita". A chave do mapa é o
- * nome EXATO do cliente em support_records, para casar com a exibição.
+ * (já filtrados pela tela) pela RÉGUA NOVA — departamento "Campo" E técnico
+ * na lista de Técnicos de Campo salva. A chave do mapa é o nome EXATO do
+ * cliente em support_records, para casar com a exibição.
  */
-export function contarVisitasPorCliente<T extends { cliente: string; tipo_chamado: string | null }>(
-  records: T[],
-): Map<string, number> {
+export function contarVisitasPorCliente<
+  T extends { cliente: string; departamento: string | null; tecnico: string },
+>(records: T[], tecnicosCampo: readonly string[]): Map<string, number> {
   const contagem = new Map<string, number>()
   for (const r of records) {
-    if (!ehChamadoDeVisita(r.tipo_chamado)) continue
+    if (!ehChamadoDeCampo(r.departamento)) continue
+    if (!tecnicoPertenceAoCampo(r.tecnico, tecnicosCampo)) continue
     const cliente = r.cliente?.trim()
     if (!cliente) continue
     contagem.set(cliente, (contagem.get(cliente) ?? 0) + 1)

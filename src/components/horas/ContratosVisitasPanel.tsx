@@ -30,6 +30,7 @@ import {
   contratoDeVisitasDoCliente,
   contrastarVisitas,
 } from '@/lib/contrato-visitas'
+import type { FieldTechnician } from '@/services/field-tecnicos'
 import type { NivelAlertaVisitas } from '@/lib/contrato-visitas'
 import { deleteClientVisitContract, upsertClientVisitContract } from '@/services/contratos-visitas'
 import type { ClientVisitContract } from '@/services/contratos-visitas'
@@ -40,6 +41,10 @@ import type { SupportRecord } from '@/types/support'
  * para todos). Espelha o painel de contratos de horas: lista com o uso no
  * período, conta detalhada ("3 de 3 fixas + 1 de 2 se necessário"), cores de
  * alerta verde/amarelo/vermelho e resumo de clientes em risco.
+ *
+ * RÉGUA NOVA de contagem: chamado do departamento "Campo" com técnico na
+ * lista de Técnicos de Campo (field_technicians) — não é mais "visita" no
+ * tipo do chamado.
  */
 
 const CORES_NIVEL: Record<NivelAlertaVisitas, { badge: string; borda: string; rotulo: string }> = {
@@ -64,6 +69,8 @@ interface ContratosVisitasPanelProps {
   contratos: ClientVisitContract[]
   /** Chamados já filtrados pelo período/departamento da tela. */
   records: SupportRecord[]
+  /** Lista salva de Técnicos de Campo (field_technicians) — alimenta a régua. */
+  tecnicosCampo: string[]
   onRecarregar: () => Promise<void> | void
   /** Nomes de clientes dos chamados — alimenta o autocomplete. */
   clientesSugeridos?: string[]
@@ -83,6 +90,7 @@ const FORM_VAZIO: FormState = { id: null, cliente: '', fixas: '', seNecessario: 
 export function ContratosVisitasPanel({
   contratos,
   records,
+  tecnicosCampo,
   onRecarregar,
   clientesSugeridos = [],
   somenteResumo = false,
@@ -96,8 +104,12 @@ export function ContratosVisitasPanel({
   const [showConfirmDelete, setShowConfirmDelete] = useState<ClientVisitContract | null>(null)
   const [emRiscoAberto, setEmRiscoAberto] = useState(true)
 
-  // Uso de visitas por cliente no período (nome exato de support_records).
-  const visitasPorCliente = useMemo(() => contarVisitasPorCliente(records), [records])
+  // Uso de visitas por cliente no período (nome exato de support_records) —
+  // régua NOVA: chamado de Campo com técnico da lista de Técnicos de Campo.
+  const visitasPorCliente = useMemo(
+    () => contarVisitasPorCliente(records, tecnicosCampo),
+    [records, tecnicosCampo],
+  )
 
   const linhas = useMemo(() => {
     return contratos
@@ -243,8 +255,8 @@ export function ContratosVisitasPanel({
             Contratos de visitas por cliente
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Visitas fixas/mês + visitas "se necessário"/mês. Conta qualquer chamado com "visita" no
-            tipo ({totalVisitasPeriodo} no período).
+            Visitas fixas/mês + visitas "se necessário"/mês. Conta chamado da fila Campo com técnico
+            de campo cadastrado ({totalVisitasPeriodo} no período).
           </p>
         </div>
         {!somenteResumo && (

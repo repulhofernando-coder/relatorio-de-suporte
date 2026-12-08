@@ -7,6 +7,7 @@ import {
   contrastarVisitas,
 } from '@/lib/contrato-visitas'
 import { fetchClientVisitContracts } from '@/services/contratos-visitas'
+import { fetchFieldTechnicians } from '@/services/field-tecnicos'
 import type { ClientVisitContract } from '@/services/contratos-visitas'
 import type { SupportRecord } from '@/types/support'
 
@@ -37,11 +38,21 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
     const carregar = async () => {
       setErro(null)
       try {
-        const lista = await fetchClientVisitContracts()
+        const [lista, tecnicosCampo] = await Promise.all([
+          fetchClientVisitContracts(),
+          fetchFieldTechnicians(),
+        ])
         if (!vivo) return
         setContratos(lista)
 
-        let query = supabase.from('support_records').select('cliente, tipo_chamado, data_chamado')
+        // Régua de visitas NOVA: só chamados do departamento "Campo" com
+        // técnico na lista salva — o servidor já pode filtrar por departamento.
+        const nomesCampo = tecnicosCampo.filter((t) => t.ativo !== false).map((t) => t.tecnico)
+
+        let query = supabase
+          .from('support_records')
+          .select('cliente, departamento, tecnico, data_chamado')
+          .ilike('departamento', 'Campo')
         if (startDate) query = query.gte('data_chamado', startDate)
         if (endDate) query = query.lte('data_chamado', endDate)
 
@@ -57,7 +68,7 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
         }
         if (!vivo) return
 
-        const contagem = contarVisitasPorCliente(all)
+        const contagem = contarVisitasPorCliente(all, nomesCampo)
         const risco: LinhaRisco[] = []
         for (const [cliente, usadas] of contagem) {
           const contrato = contratoDeVisitasDoCliente(cliente, lista)
