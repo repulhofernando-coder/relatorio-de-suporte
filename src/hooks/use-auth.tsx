@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 import { User, Session } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase/client'
+import { registrarLogAtividade } from '@/services/activity-logs'
 
 export type UserRole = 'admin' | 'colaborador'
 
@@ -118,10 +119,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) {
+      // Auditoria: tentativa de login mal-sucedida. Motivo resumido, sem expor
+      // detalhes internos do erro do Supabase.
+      let motivo = 'Credenciais inválidas'
+      const msg = error.message?.toLowerCase() ?? ''
+      if (msg.includes('confirm')) motivo = 'E-mail não confirmado'
+      else if (msg.includes('attempts') || msg.includes('rate'))
+        motivo = 'Muitas tentativas — aguarde'
+      await registrarLogAtividade('login_falha', { userEmail: email, detalhes: motivo })
+    } else {
+      // Auditoria: login bem-sucedido.
+      const { data: sessionData } = await supabase.auth.getSession()
+      const uid = sessionData.session?.user?.id ?? null
+      await registrarLogAtividade('login', { userEmail: email, userId: uid })
+    }
     return { error }
   }
 
   const signOut = async () => {
+    // Auditoria: registro de logout ANTES de encerrar a sessão — depois do
+    // signOut a RLS de INSERT (para authenticated) já não se aplica.
+    if (user?.id || user?.email) {
+      await registrarLogAtividade('logout', {
+        userEmail: user.email ?? null,
+        userId: user.id ?? null,
+      })
+    }
     const { error } = await supabase.auth.signOut()
     return { error }
   }

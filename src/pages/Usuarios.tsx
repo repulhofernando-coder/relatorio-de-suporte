@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
+import LogsSistemaPanel from '@/components/usuarios/LogsSistemaPanel'
 import {
   UserCog,
   UserPlus,
@@ -591,6 +592,9 @@ export default function Usuarios() {
           )}
         </CardContent>
       </Card>
+
+      {/* LOGS DO SISTEMA (AUDITORIA) — somente leitura, visível para admins */}
+      {isAdmin && <LogsSistemaPanel />}
     </div>
   )
 }

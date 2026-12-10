@@ -9,6 +9,7 @@ import {
 import { insertSatisfacaoBatch, fetchTicketsJaImportados } from '@/services/satisfacao'
 import { consolidarRespostasPorTicket } from '@/lib/satisfacao-dedup'
 import { upsertMapeamento, createImportRecord } from '@/services/support'
+import { registrarLogAtividade } from '@/services/activity-logs'
 import type { MapeamentoRecord } from '@/types/support'
 import {
   CAMPOS_SATISFACAO,
@@ -342,6 +343,11 @@ export default function SatisfacaoWizard({ savedMappings }: SatisfacaoWizardProp
           },
         )
       }
+
+      // Auditoria: registro de importação concluída (arquivo + nº de respostas).
+      await registrarLogAtividade('importacao', {
+        detalhes: `${file.name} — ${importadas} resposta(s) importada(s), ${ignoradas} ignorada(s)`,
+      })
 
       // 3. Salvar mapeamento (prefixo [Satisfação])
       if (saveMapping && mappingName.trim()) {

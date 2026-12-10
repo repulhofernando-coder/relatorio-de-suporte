@@ -29,6 +29,7 @@ import { traduzirErro } from '@/lib/erros'
 import { insertTimeLogsBatch, upsertMapeamentoHoras } from '@/services/horas'
 import { createImportRecord } from '@/services/support'
 import { useAuth } from '@/hooks/use-auth'
+import { registrarLogAtividade } from '@/services/activity-logs'
 import {
   CAMPOS_HORAS,
   CampoHoraKey,
@@ -494,6 +495,11 @@ export default function HorasWizard({ savedMappings }: HorasWizardProps) {
           setImportProgress({ inserted, total })
         })
       }
+
+      // Auditoria: registro de importação concluída (arquivo + nº de registros).
+      await registrarLogAtividade('importacao', {
+        detalhes: `${file.name} — ${importadas} registro(s) importado(s), ${ignoradasStatus} ignorado(s) por status, ${erros} erro(s)`,
+      })
 
       // 3. Se marcou para salvar mapeamento, upsert
       if (saveMapping && mappingName.trim()) {
