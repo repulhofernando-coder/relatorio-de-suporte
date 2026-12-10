@@ -8,10 +8,12 @@ import {
   Search,
   Trash2,
   TriangleAlert,
+  UserCheck,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -42,9 +44,15 @@ import type { SupportRecord } from '@/types/support'
  * período, conta detalhada ("3 de 3 fixas + 1 de 2 se necessário"), cores de
  * alerta verde/amarelo/vermelho e resumo de clientes em risco.
  *
- * RÉGUA NOVA de contagem: chamado do departamento "Campo" com técnico na
- * lista de Técnicos de Campo (field_technicians) — não é mais "visita" no
- * tipo do chamado.
+ * RÉGUA de contagem: chamado do departamento "Campo" com técnico na lista de
+ * Técnicos de Campo (field_technicians) — não é "visita" no tipo do chamado.
+ *
+ * Campos extras (aprovados com o usuário):
+ * - "Visitas por ano?": fixas/se necessário são anuais (12/ano = 1/mês na
+ *   régua de contraste); o número cadastrado fica como está, com a marcação
+ *   "por ano" no painel.
+ * - "Alocado": cliente com técnico alocado — visitas em branco e FORA da
+ *   contagem e dos alertas de visitas.
  */
 
 const CORES_NIVEL: Record<NivelAlertaVisitas, { badge: string; borda: string; rotulo: string }> = {
@@ -83,9 +91,18 @@ interface FormState {
   cliente: string
   fixas: string
   seNecessario: string
+  porAno: boolean
+  alocado: boolean
 }
 
-const FORM_VAZIO: FormState = { id: null, cliente: '', fixas: '', seNecessario: '' }
+const FORM_VAZIO: FormState = {
+  id: null,
+  cliente: '',
+  fixas: '',
+  seNecessario: '',
+  porAno: false,
+  alocado: false,
+}
 
 export function ContratosVisitasPanel({
   contratos,
@@ -105,7 +122,7 @@ export function ContratosVisitasPanel({
   const [emRiscoAberto, setEmRiscoAberto] = useState(true)
 
   // Uso de visitas por cliente no período (nome exato de support_records) —
-  // régua NOVA: chamado de Campo com técnico da lista de Técnicos de Campo.
+  // régua: chamado de Campo com técnico da lista de Técnicos de Campo.
   const visitasPorCliente = useMemo(
     () => contarVisitasPorCliente(records, tecnicosCampo),
     [records, tecnicosCampo],
@@ -119,7 +136,8 @@ export function ContratosVisitasPanel({
         return { contrato, usadas, contraste }
       })
       .sort((a, b) => {
-        // Pior alerta primeiro, depois mais uso proporcional.
+        // Alocado por último; depois pior alerta, depois uso proporcional.
+        if (a.contrato.alocado !== b.contrato.alocado) return a.contrato.alocado ? 1 : -1
         const peso: Record<NivelAlertaVisitas, number> = { vermelho: 0, amarelo: 1, verde: 2 }
         if (a.contraste && b.contraste && peso[a.contraste.nivel] !== peso[b.contraste.nivel]) {
           return peso[a.contraste.nivel] - peso[b.contraste.nivel]
@@ -172,6 +190,8 @@ export function ContratosVisitasPanel({
       cliente: c.cliente,
       fixas: c.visitas_fixas_mes > 0 ? String(c.visitas_fixas_mes) : '',
       seNecessario: c.visitas_se_necessario_mes > 0 ? String(c.visitas_se_necessario_mes) : '',
+      porAno: c.visitas_por_ano ?? false,
+      alocado: c.alocado ?? false,
     })
     setModalAberto(true)
   }
@@ -196,11 +216,19 @@ export function ContratosVisitasPanel({
       })
       return
     }
-    if (fixas + seNecessario <= 0) {
+    if (form.alocado && (fixas > 0 || seNecessario > 0)) {
+      toast({
+        title: 'Cliente alocado: deixe as visitas em branco',
+        description:
+          'Com "Alocado" marcado o cliente fica fora da contagem e dos alertas de visitas — preencha os campos de visitas somente para clientes não alocados.',
+      })
+      return
+    }
+    if (!form.alocado && fixas + seNecessario <= 0) {
       toast({
         title: 'Informe pelo menos um tipo de visita',
         description:
-          'Preencha visitas fixas por mês e/ou visitas "se necessário" por mês (clientes sem visita prevista não entram no painel).',
+          'Preencha visitas fixas e/ou visitas "se necessário" (marque "Alocado" para cliente com técnico alocado, sem visitas previstas).',
       })
       return
     }
@@ -211,12 +239,15 @@ export function ContratosVisitasPanel({
         cliente,
         visitas_fixas_mes: fixas,
         visitas_se_necessario_mes: seNecessario,
+        visitas_por_ano: form.porAno,
+        alocado: form.alocado,
       })
       toast({
         title: 'Contrato de visitas salvo',
-        description:
-          `${cliente} — ${fixas} fixa${fixas === 1 ? '' : 's'}/mês + ` +
-          `${seNecessario} "se necessário"/mês.`,
+        description: form.alocado
+          ? `${cliente} — cliente com técnico alocado (fora da contagem de visitas).`
+          : `${cliente} — ${form.porAno ? 'visitas por ano' : 'visitas por mês'}: ` +
+            `${fixas} fixa${fixas === 1 ? '' : 's'} + ${seNecessario} "se necessário".`,
       })
       setModalAberto(false)
       await onRecarregar()
@@ -246,6 +277,21 @@ export function ContratosVisitasPanel({
     }
   }
 
+  const exibirTextoContrato = (contrato: ClientVisitContract): string => {
+    if (contrato.alocado) return 'Técnico alocado do cliente — fora da contagem de visitas'
+    const sufixo = contrato.visitas_por_ano ? '/ano' : '/mês'
+    const partes: string[] = []
+    if (contrato.visitas_fixas_mes > 0) {
+      partes.push(
+        `${contrato.visitas_fixas_mes} fixa${contrato.visitas_fixas_mes === 1 ? '' : 's'}${sufixo}`,
+      )
+    }
+    if (contrato.visitas_se_necessario_mes > 0) {
+      partes.push(`${contrato.visitas_se_necessario_mes} "se necessário"${sufixo}`)
+    }
+    return partes.length > 0 ? partes.join(' + ') : 'Sem visitas previstas'
+  }
+
   return (
     <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200/80 print:hidden">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
@@ -255,8 +301,9 @@ export function ContratosVisitasPanel({
             Contratos de visitas por cliente
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Visitas fixas/mês + visitas "se necessário"/mês. Conta chamado da fila Campo com técnico
-            de campo cadastrado ({totalVisitasPeriodo} no período).
+            Visitas fixas + "se necessário" (por mês ou por ano). Conta chamado da fila Campo com
+            técnico de campo cadastrado ({totalVisitasPeriodo} no período). Clientes "Alocado" e
+            contratos "por ano" entram na régua conforme marcado.
           </p>
         </div>
         {!somenteResumo && (
@@ -343,24 +390,26 @@ export function ContratosVisitasPanel({
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p
-                      className="text-xs font-bold text-slate-800 truncate"
+                      className="text-xs font-bold text-slate-800 truncate flex items-center gap-2"
                       title={contrato.cliente}
                     >
-                      {contrato.cliente}
+                      <span className="truncate">{contrato.cliente}</span>
+                      {contrato.visitas_por_ano && (
+                        <Badge className="bg-sky-50 text-sky-700 border border-sky-200 text-[10px] whitespace-nowrap">
+                          por ano
+                        </Badge>
+                      )}
+                      {contrato.alocado && (
+                        <Badge className="bg-violet-50 text-violet-700 border border-violet-200 text-[10px] whitespace-nowrap gap-1">
+                          <UserCheck className="w-3 h-3" /> Alocado
+                        </Badge>
+                      )}
                     </p>
                     <p className="text-[11px] text-slate-600 mt-0.5">
-                      Contrato:{' '}
-                      {[
-                        contrato.visitas_fixas_mes > 0
-                          ? `${contrato.visitas_fixas_mes} fixa${contrato.visitas_fixas_mes === 1 ? '' : 's'}/mês`
-                          : null,
-                        contrato.visitas_se_necessario_mes > 0
-                          ? `${contrato.visitas_se_necessario_mes} "se necessário"/mês`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' + ')}{' '}
-                      · {formatarPercentual(proporcao)} do limite usado
+                      Contrato: {exibirTextoContrato(contrato)} ·{' '}
+                      {contrato.alocado
+                        ? 'fora da contagem'
+                        : `${formatarPercentual(proporcao)}% do limite usado`}
                     </p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -368,7 +417,9 @@ export function ContratosVisitasPanel({
                       className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold border whitespace-nowrap ${cores.badge}`}
                       title={cores.rotulo}
                     >
-                      {contraste?.texto ?? 'Sem uso no período'}
+                      {contrato.alocado
+                        ? 'Fora da contagem (alocado)'
+                        : (contraste?.texto ?? 'Sem uso no período')}
                     </span>
                     {!somenteResumo && (
                       <>
@@ -394,22 +445,29 @@ export function ContratosVisitasPanel({
                     )}
                   </div>
                 </div>
-                <div className="mt-2 h-1.5 rounded-full bg-white/70 border border-slate-200/60 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      nivel === 'vermelho'
-                        ? 'bg-red-500'
-                        : nivel === 'amarelo'
-                          ? 'bg-amber-500'
-                          : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.max(2, proporcao)}%` }}
-                  />
-                </div>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  {usadas} visita{usadas === 1 ? '' : 's'} no período · total contratado{' '}
-                  {contraste?.totalContratadas ?? 0}
-                </p>
+                {contrato.alocado ? (
+                  <div className="mt-2 h-1.5 rounded-full bg-white/70 border border-slate-200/60" />
+                ) : (
+                  <>
+                    <div className="mt-2 h-1.5 rounded-full bg-white/70 border border-slate-200/60 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          nivel === 'vermelho'
+                            ? 'bg-red-500'
+                            : nivel === 'amarelo'
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.max(2, proporcao)}%` }}
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      {usadas} visita{usadas === 1 ? '' : 's'} no período · total contratado{' '}
+                      {contraste?.totalContratadas ?? 0}
+                      {contrato.visitas_por_ano ? ' (equivalente mensal de contrato por ano)' : ''}
+                    </p>
+                  </>
+                )}
               </div>
             )
           })}
@@ -427,8 +485,9 @@ export function ContratosVisitasPanel({
               {form.id ? 'Editar contrato de visitas' : 'Novo contrato de visitas'}
             </DialogTitle>
             <DialogDescription>
-              Defina as visitas fixas por mês e as visitas "se necessário" por mês. Preencha só um
-              dos campos se o contrato tem apenas um tipo.
+              Defina as visitas fixas e as visitas "se necessário" — por mês ou, marcando "por ano",
+              anuais (ex.: 12/ano = 1/mês). Marque "Alocado" para cliente com técnico alocado, sem
+              visitas previstas.
             </DialogDescription>
           </DialogHeader>
 
@@ -465,7 +524,7 @@ export function ContratosVisitasPanel({
 
             <div className="space-y-1.5">
               <Label htmlFor="visitas-fixas" className="text-xs font-semibold text-slate-700">
-                Visitas fixas (por mês)
+                Visitas fixas ({form.porAno ? 'por ano' : 'por mês'})
               </Label>
               <Input
                 id="visitas-fixas"
@@ -475,14 +534,14 @@ export function ContratosVisitasPanel({
                 step={1}
                 value={form.fixas}
                 onChange={(e) => setForm((f) => ({ ...f, fixas: e.target.value }))}
-                placeholder="Ex.: 4 (Pelog)"
+                placeholder={form.porAno ? 'Ex.: 12 (anual)' : 'Ex.: 4 (Pelog)'}
                 className="h-9 text-xs rounded-xl border-slate-200 focus:border-teal-500"
               />
             </div>
 
             <div className="space-y-1.5">
               <Label htmlFor="visitas-sn" className="text-xs font-semibold text-slate-700">
-                Visitas "se necessário" (por mês)
+                Visitas "se necessário" ({form.porAno ? 'por ano' : 'por mês'})
               </Label>
               <Input
                 id="visitas-sn"
@@ -492,13 +551,66 @@ export function ContratosVisitasPanel({
                 step={1}
                 value={form.seNecessario}
                 onChange={(e) => setForm((f) => ({ ...f, seNecessario: e.target.value }))}
-                placeholder="Ex.: 2"
+                placeholder={form.porAno ? 'Ex.: 3 (anual)' : 'Ex.: 2'}
                 className="h-9 text-xs rounded-xl border-slate-200 focus:border-teal-500"
               />
               <p className="text-[11px] text-slate-400">
-                Limite total do contrato = fixas + "se necessário" (mostrado como a soma das duas
-                camadas). 0 ou vazio = este tipo não existe no contrato.
+                Limite total do contrato = fixas + "se necessário". 0 ou vazio = este tipo não
+                existe no contrato.
               </p>
+            </div>
+
+            <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-3">
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="visitas-por-ano"
+                  checked={form.porAno}
+                  onCheckedChange={(v) => setForm((f) => ({ ...f, porAno: v === true }))}
+                  className="mt-0.5"
+                />
+                <div className="space-y-0.5">
+                  <Label
+                    htmlFor="visitas-por-ano"
+                    className="text-xs font-semibold text-slate-800 cursor-pointer"
+                  >
+                    Visitas por ano?
+                  </Label>
+                  <p className="text-[11px] text-slate-500">
+                    Marque quando o número é ANUAL (ex.: 12/ano = 1/mês; 3/ano = 0,25/mês). Deixe
+                    desmarcado para contratos mensais (padrão).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-violet-200/80 bg-violet-50/60 p-3">
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="visitas-alocado"
+                  checked={form.alocado}
+                  onCheckedChange={(v) =>
+                    setForm((f) => ({
+                      ...f,
+                      alocado: v === true,
+                      fixas: v === true ? '' : f.fixas,
+                      seNecessario: v === true ? '' : f.seNecessario,
+                    }))
+                  }
+                  className="mt-0.5"
+                />
+                <div className="space-y-0.5">
+                  <Label
+                    htmlFor="visitas-alocado"
+                    className="text-xs font-semibold text-slate-800 cursor-pointer"
+                  >
+                    Alocado (técnico do cliente)
+                  </Label>
+                  <p className="text-[11px] text-slate-500">
+                    Marque quando o cliente tem técnico alocado: deixe as visitas em branco — ele
+                    fica FORA da contagem e dos alertas de visitas.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
 

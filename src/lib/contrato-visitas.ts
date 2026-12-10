@@ -23,6 +23,14 @@ import type { ClientVisitContract } from '@/services/contratos-visitas'
  * Fonte única de contagem: support_records (chamados). O tipo de chamado não
  * existe em time_logs (a tabela de horas não tem tipo), então não há dupla
  * contagem possível — NUNCA somar time_logs aqui.
+ *
+ * CAMPOS EXTRAS (aprovados com o usuário):
+ * - visitas_por_ano: os números cadastrados são ANUAIS — a régua converte
+ *   para o mensal equivalente (12/ano = 1/mês; 3/ano = 0,25/mês) no cálculo
+ *   dos alertas. O número exibido no painel permanece o original, com a
+ *   marcação "por ano".
+ * - alocado: cliente com técnico alocado fica FORA da contagem e dos alertas
+ *   (contraste = null), com visitas em branco (0).
  */
 
 export type NivelAlertaVisitas = 'verde' | 'amarelo' | 'vermelho'
@@ -84,13 +92,25 @@ export function contratoDeVisitasDoCliente(
   )
 }
 
+/** Converte o número cadastrado (fixas ou "se necessário") em visitas/mês. */
+function porMes(valor: number, porAno: boolean): number {
+  if (!porAno) return valor
+  return valor > 0 ? valor / 12 : 0
+}
+
 export function contrastarVisitas(
   visitasUsadas: number,
   contrato: ClientVisitContract | null | undefined,
 ): ContrasteVisitas | null {
-  if (!contrato) return null
-  const fixasContratadas = Math.max(0, contrato.visitas_fixas_mes ?? 0)
-  const seNecessarioContratadas = Math.max(0, contrato.visitas_se_necessario_mes ?? 0)
+  if (!contrato || contrato.alocado) return null // alocado: fora da contagem e dos alertas
+  const porAno = contrato.visitas_por_ano ?? false
+  // Números anuais são convertidos para o mensal equivalente (12/ano = 1/mês;
+  // 3/ano = 0,25/mês) — o painel exibe o valor original com a marca "por ano".
+  const fixasContratadas = Math.max(0, porMes(contrato.visitas_fixas_mes ?? 0, porAno))
+  const seNecessarioContratadas = Math.max(
+    0,
+    porMes(contrato.visitas_se_necessario_mes ?? 0, porAno),
+  )
   if (fixasContratadas + seNecessarioContratadas <= 0) return null
 
   const usadas = Math.max(0, visitasUsadas ?? 0)
@@ -108,11 +128,21 @@ export function contrastarVisitas(
   }
 
   const partes: string[] = []
-  if (fixasContratadas > 0) partes.push(`${fixasUsadas} de ${fixasContratadas} fixas`)
-  if (seNecessarioContratadas > 0) {
-    partes.push(`${seNecessarioUsadas} de ${seNecessarioContratadas} se necessário`)
+  if (fixasContratadas > 0) {
+    partes.push(
+      `${formatarFracao(fixasUsadas)} de ${formatarFracao(fixasContratadas)} fixa${
+        fixasContratadas === 1 ? '' : 's'
+      }${porAno ? '/ano' : '/mês'}`,
+    )
   }
-  const texto = partes.length > 0 ? partes.join(' + ') : `${usadas} de 0`
+  if (seNecessarioContratadas > 0) {
+    partes.push(
+      `${formatarFracao(seNecessarioUsadas)} de ${formatarFracao(
+        seNecessarioContratadas,
+      )} se necessário${porAno ? '/ano' : '/mês'}`,
+    )
+  }
+  const texto = partes.length > 0 ? partes.join(' + ') : `${formatarFracao(usadas)} de 0`
 
   return {
     nivel,
@@ -124,6 +154,11 @@ export function contrastarVisitas(
     totalContratadas,
     texto,
   }
+}
+
+/** Formata 0,25 como "0,25", 1 como "1", 1,5 como "1,5" (pt-BR). */
+function formatarFracao(v: number): string {
+  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace('.', ',').replace(/0$/, '')
 }
 
 /**
