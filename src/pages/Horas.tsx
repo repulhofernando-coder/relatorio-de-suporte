@@ -36,6 +36,7 @@ import { contratoDoCliente, contrastarComContrato } from '@/lib/contrato-contras
 import { ContratosResumoEstouro } from '@/components/horas/ContratosResumoEstouro'
 import { SeloVisitasEstouro } from '@/components/horas/SeloVisitasEstouro'
 import { RankingVisitasPeriodo } from '@/components/horas/RankingVisitasPeriodo'
+import { ResumoVisitasCards } from '@/components/horas/ResumoVisitasCards'
 
 type PeriodPreset =
   | 'este-mes'
@@ -419,6 +420,16 @@ export default function Horas() {
 
       {/* CONTRATOS DE VISITAS: clientes que demandaram além das fixas / estouraram o total */}
       <SeloVisitasEstouro startDate={range.startDate} endDate={range.endDate} />
+
+      {/* RESUMO DE VISITAS DO PERÍODO: 4 cards no mesmo estilo dos cards de
+          horas — MESMA base e recorte do ranking abaixo (Campo + técnico de
+          campo, recorte do período em memória) */}
+      <ResumoVisitasCards
+        startDate={range.startDate}
+        endDate={range.endDate}
+        buscaCliente={buscaCliente}
+        buscaTecnico={buscaTecnico}
+      />
 
       {/* RANKING DE VISITAS DO PERÍODO: mesma régua dos contratos de visitas
           (Campo + técnico de campo), clientes com ao menos 1 visita */}
