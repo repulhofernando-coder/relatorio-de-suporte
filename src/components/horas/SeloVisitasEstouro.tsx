@@ -24,6 +24,12 @@ import type { SupportRecord } from '@/types/support'
  * DEPOIS, em memória, num ÚNICO useMemo que alimenta as contagens. A chave do
  * cliente é o nome NORMALIZADO, para variantes do mesmo cliente somarem numa
  * linha só.
+ *
+ * v0.0.128 — FIM DAS DUPLICATE KEYS: a chave do agrupamento é o cliente do
+ * CONTRATO quando ele existe. Variantes em support_records que resolvem para
+ * o mesmo contrato ("Pelog" e "Pelog, Mundo Open Tecnologia") somam numa
+ * única linha — antes ficavam em duas linhas com o mesmo nome exibido
+ * (contrato.cliente), gerando avisos de React key duplicada no console.
  */
 
 interface SeloVisitasProps {
@@ -91,6 +97,7 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
 
   // Recorte de período em memória — ÚNICO recorte, comparando strings ISO
   // (data_chamado.slice(0, 10) vs YYYY-MM-DD), mesma régua do dashboard.
+  // (data_chamado é DATE no banco — já vem 'YYYY-MM-DD'; o slice é guarda.)
   const noPeriodo = useMemo(() => {
     if (!base) return null
     return base.filter((r) => {
@@ -105,16 +112,23 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
     if (!noPeriodo || !tecnicosCampo || !contratos) return []
     const contagem = contarVisitasPorCliente(noPeriodo, tecnicosCampo)
 
-    // Agrupa por nome NORMALIZADO: variantes do mesmo cliente somam numa
-    // única linha antes do contraste com o contrato.
+    // AGRUPAMENTO POR CONTRATO: a chave de cada linha é o cliente do CONTRATO
+    // quando ele existe (senão o nome normalizado do registro). Assim variantes
+    // de nome em support_records que resolvem para o mesmo contrato ("Pelog" e
+    // "Pelog, Mundo Open Tecnologia") somam numa ÚNICA linha — antes cada
+    // variante virava uma linha com o mesmo nome exibido (contrato.cliente),
+    // o que gerava React duplicate keys ('Pel', 'Amb', 'Sid Store'...).
     const visitasPorChave = new Map<string, number>()
     const nomePorChave = new Map<string, string>()
     for (const [cliente, usadas] of contagem) {
-      const chave = normalizarBuscaNome(cliente)
+      const contrato = contratoDeVisitasDoCliente(cliente, contratos)
+      const chave = contrato ? normalizarBuscaNome(contrato.cliente) : normalizarBuscaNome(cliente)
       if (!chave) continue
       visitasPorChave.set(chave, (visitasPorChave.get(chave) ?? 0) + usadas)
       const nomeAtual = nomePorChave.get(chave)
-      if (!nomeAtual || cliente.length > nomeAtual.length) nomePorChave.set(chave, cliente)
+      // Nome exibido: o contrato tem precedência; sem contrato, o mais completo.
+      if (contrato) nomePorChave.set(chave, contrato.cliente)
+      else if (!nomeAtual || cliente.length > nomeAtual.length) nomePorChave.set(chave, cliente)
     }
 
     const risco: LinhaRisco[] = []

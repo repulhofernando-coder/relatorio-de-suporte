@@ -34,6 +34,13 @@ import type { SupportRecord } from '@/types/support'
  * período não há builder do supabase-js reutilizado entre awaits (issue #767)
  * nem corrida entre trocas de preset: trocar o período aqui é só re-memo.
  *
+ * v0.0.128 — FIM DAS DUPLICATE KEYS (prova do print v0.0.126): a chave do
+ * ranking agora é o cliente do CONTRATO quando ele existe. Variantes de nome
+ * em support_records que resolvem para o MESMO contrato ("Pelog" e "Pelog,
+ * Mundo Open Tecnologia") caem na mesma chave/linha e somam — antes ficavam
+ * em duas linhas com o mesmo nome exibido (contrato.cliente), o que gerava os
+ * avisos de React key duplicada no console ('Pel', 'Amb', 'Sid Store'...).
+ *
  * Clientes são AGRUPADOS por nome normalizado (minúsculas, sem acentos):
  * variantes do mesmo cliente em support_records ("Ama - Associação..." vs
  * "AMA ASSOCIACAO...") somam numa única linha — antes viravam linhas
@@ -59,7 +66,7 @@ interface LinhaVisitas {
   nivelContrato: 'verde' | 'amarelo' | 'vermelho'
 }
 
-export const VERSAO_BUNDLE_RANKING = 'v0.0.126'
+export const VERSAO_BUNDLE_RANKING = 'v0.0.128'
 
 export function RankingVisitasPeriodo({
   startDate,
@@ -81,7 +88,7 @@ export function RankingVisitasPeriodo({
   useEffect(() => {
     // eslint-disable-next-line no-console
     console.info(
-      `[Ranking de visitas] bundle ${VERSAO_BUNDLE_RANKING} (base única + recorte por período em memória)`,
+      `[Ranking de visitas] bundle ${VERSAO_BUNDLE_RANKING} (chave do ranking = contrato; recorte do período em memória alimenta badge E linhas)`,
     )
   }, [])
 
@@ -134,6 +141,8 @@ export function RankingVisitasPeriodo({
   // Recorte de período em memória — ÚNICO recorte do quadro, aplicado à base
   // completa antes de qualquer contagem. Comparação de strings ISO
   // (data_chamado.slice(0, 10) vs YYYY-MM-DD), mesma régua do dashboard.
+  // (data_chamado é DATE no banco — já vem 'YYYY-MM-DD'; o slice é guarda p/ o
+  // caso de vir formato maior.)
   const noPeriodo = useMemo(() => {
     if (!base) return null
     return base.filter((r) => {
@@ -144,18 +153,8 @@ export function RankingVisitasPeriodo({
     })
   }, [base, startDate, endDate])
 
-  // Diagnóstico: prova no console que badge e valores vêm do MESMO recorte.
-  useEffect(() => {
-    if (!noPeriodo) return
-    // eslint-disable-next-line no-console
-    console.info(
-      `[Ranking de visitas] período ${startDate ?? 'início'}..${endDate ?? 'fim'}: ` +
-        `${noPeriodo.length} chamado(s) de Campo no recorte`,
-    )
-  }, [noPeriodo, startDate, endDate])
-
   const linhas = useMemo<LinhaVisitas[]>(() => {
-    if (!noPeriodo || !tecnicosCampo || !contratos) return []
+    if (!noPeriodo || !tecnicosCampo || !contratos || !base) return []
 
     // Busca local de cliente/técnico — MESMA régua da tela (normalizada,
     // substring), aplicada aos chamados já recortados, sem nova query.
@@ -167,28 +166,46 @@ export function RankingVisitasPeriodo({
       return true
     })
 
+    // Diagnóstico das LINHAS (não só do recorte): imprime no momento do
+    // cálculo do quadro o período ativo e os chamados que sobraram no recorte.
+    // Com esta linha o print do usuário prova de onde vem o número exibido —
+    // se o total aqui for da base inteira, o bundle é antigo; se for do
+    // período, badge e linhas vêm do mesmo recorte (mesmo useMemo).
+    // eslint-disable-next-line no-console
+    console.info(
+      `[Ranking de visitas] LINHAS · período ${startDate ?? 'início'}..${endDate ?? 'fim'}: ` +
+        `${noPeriodo.length} chamado(s) no recorte de data (base total: ${base.length})`,
+    )
+
     const contagem = contarVisitasPorCliente(filtrados, tecnicosCampo)
 
-    // Agrupa por nome NORMALIZADO: variantes do mesmo cliente somam numa
-    // única linha (o nome exibido é o mais completo encontrado).
+    // AGRUPAMENTO POR CONTRATO: a chave de cada linha é o cliente do CONTRATO
+    // quando ele existe (senão o nome normalizado do registro). Assim variantes
+    // de nome em support_records que resolvem para o mesmo contrato ("Pelog" e
+    // "Pelog, Mundo Open Tecnologia") somam numa ÚNICA linha — antes cada
+    // variante virava uma linha com o mesmo nome exibido (contrato.cliente),
+    // o que gerava React duplicate keys ('Pel', 'Amb', 'Sid Store'...).
     const visitasPorChave = new Map<string, number>()
     const nomePorChave = new Map<string, string>()
     for (const [cliente, visitas] of contagem) {
-      const chave = normalizarBuscaNome(cliente)
+      if (visitas <= 0) continue // cliente sem visitas não entra no ranking
+      const contrato = contratoDeVisitasDoCliente(cliente, contratos)
+      const chave = contrato ? normalizarBuscaNome(contrato.cliente) : normalizarBuscaNome(cliente)
       if (!chave) continue
       visitasPorChave.set(chave, (visitasPorChave.get(chave) ?? 0) + visitas)
       const nomeAtual = nomePorChave.get(chave)
-      if (!nomeAtual || cliente.length > nomeAtual.length) nomePorChave.set(chave, cliente)
+      // Nome exibido: o contrato tem precedência; sem contrato, o mais completo.
+      if (contrato) nomePorChave.set(chave, contrato.cliente)
+      else if (!nomeAtual || cliente.length > nomeAtual.length) nomePorChave.set(chave, cliente)
     }
 
     const lista: LinhaVisitas[] = []
     for (const [chave, visitas] of visitasPorChave) {
-      if (visitas <= 0) continue // cliente sem visitas não entra no ranking
       const cliente = nomePorChave.get(chave) ?? chave
       const contrato = contratoDeVisitasDoCliente(cliente, contratos)
       const contraste = contrastarVisitas(visitas, contrato)
       lista.push({
-        cliente: contrato?.cliente ?? cliente,
+        cliente,
         visitas,
         textoContrato: contraste?.texto ?? null,
         nivelContrato: contraste?.nivel ?? 'verde',
@@ -200,7 +217,7 @@ export function RankingVisitasPeriodo({
         : a.cliente.localeCompare(b.cliente, 'pt-BR'),
     )
     return lista
-  }, [noPeriodo, tecnicosCampo, contratos, buscaCliente, buscaTecnico])
+  }, [noPeriodo, tecnicosCampo, contratos, buscaCliente, buscaTecnico, base, startDate, endDate])
 
   if (erro) {
     return (
