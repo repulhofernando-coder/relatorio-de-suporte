@@ -10,8 +10,9 @@ import { supabase } from '@/lib/supabase/client'
  * - 'importacao'   → importação de planilha concluída (arquivo + nº de registros)
  *
  * RLS: SELECT somente para admin (user_profiles.role = 'admin'); INSERT para
- * qualquer usuário autenticado. Nunca há exclusão — o painel em /usuarios é
- * somente leitura.
+ * qualquer cliente do app (anon ou authenticated) — a tentativa falha de login
+ * acontece SEM sessão (token anônimo) e precisa ser gravada do mesmo jeito.
+ * Nunca há exclusão — o painel em /usuarios é somente leitura.
  */
 
 export type ActivityLogTipo = 'login' | 'login_falha' | 'logout' | 'importacao'
@@ -37,17 +38,19 @@ export const TIPO_LOG_LABEL: Record<ActivityLogTipo, string> = {
 export const TIPOS_LOG: ActivityLogTipo[] = ['login', 'login_falha', 'logout', 'importacao']
 
 /**
- * Grava um evento de auditoria. Nunca lança: falha ao gravar log não pode
- * interromper o login/logout/importação que o gerou (log é best-effort).
+ * Grava um evento de auditoria. Best-effort de verdade: dispara a inserção em
+ * background (fire-and-forget) e engole QUALQUER falha — rede, RLS, fetch
+ * abortado — sem lançar, sem propagar e sem exibir nada na UI. A tela de login
+ * NUNCA pode quebrar por causa de um log.
  */
-export async function registrarLogAtividade(
+export function registrarLogAtividade(
   tipo: ActivityLogTipo,
   opcoes?: {
     userEmail?: string | null
     userId?: string | null
     detalhes?: string | null
   },
-): Promise<void> {
+): void {
   try {
     const payload = {
       tipo,
@@ -56,8 +59,16 @@ export async function registrarLogAtividade(
       detalhes: opcoes?.detalhes?.trim() || null,
     }
 
-    const { error } = await supabase.from('activity_logs').insert(payload)
-    if (error) console.error('Falha ao gravar log de atividade:', error.message)
+    void (async () => {
+      try {
+        const { error } = await supabase.from('activity_logs').insert(payload)
+        if (error) {
+          console.error('Falha ao gravar log de atividade:', error.message)
+        }
+      } catch (err) {
+        console.error('Falha ao gravar log de atividade:', err)
+      }
+    })()
   } catch (err) {
     console.error('Falha ao gravar log de atividade:', err)
   }
