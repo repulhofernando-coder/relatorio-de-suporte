@@ -49,17 +49,19 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
         // técnico na lista salva — o servidor já pode filtrar por departamento.
         const nomesCampo = tecnicosCampo.filter((t) => t.ativo !== false).map((t) => t.tecnico)
 
-        let query = supabase
-          .from('support_records')
-          .select('cliente, departamento, tecnico, data_chamado')
-          .ilike('departamento', 'Campo')
-        if (startDate) query = query.gte('data_chamado', startDate)
-        if (endDate) query = query.lte('data_chamado', endDate)
-
         // PostgREST corta em 1.000 linhas: busca em lotes como o fetchSupportRecords.
+        // A query é RECONSTRUÍDA a cada lote: o builder do supabase-js é mutável
+        // (issue supabase-js #767) e reusá-lo entre awaits acumula filtros/range
+        // de forma imprevisível — isso fazia o selo ignorar o período.
         const all: SupportRecord[] = []
         const PAGE = 1000
         for (let from = 0; ; from += PAGE) {
+          let query = supabase
+            .from('support_records')
+            .select('cliente, departamento, tecnico, data_chamado')
+            .ilike('departamento', 'Campo')
+          if (startDate) query = query.gte('data_chamado', startDate)
+          if (endDate) query = query.lte('data_chamado', endDate)
           const { data, error } = await query.range(from, from + PAGE - 1)
           if (error) throw error
           const rows = (data ?? []) as SupportRecord[]
@@ -68,7 +70,16 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
         }
         if (!vivo) return
 
-        const contagem = contarVisitasPorCliente(all, nomesCampo)
+        // Recorte de período em memória, MESMA régua de comparação de strings
+        // do dashboard de horas (carregarHorasDashboard) — garante que o selo
+        // nunca conte linha fora do range, mesmo com a paginação em lote.
+        const noPeriodo = all.filter((r) => {
+          const data = (r.data_chamado ?? '').slice(0, 10)
+          if (startDate && (!data || data < startDate)) return false
+          if (endDate && (!data || data > endDate)) return false
+          return true
+        })
+        const contagem = contarVisitasPorCliente(noPeriodo, nomesCampo)
         const risco: LinhaRisco[] = []
         for (const [cliente, usadas] of contagem) {
           const contrato = contratoDeVisitasDoCliente(cliente, lista)

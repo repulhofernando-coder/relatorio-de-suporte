@@ -72,18 +72,19 @@ export function RankingVisitasPeriodo({
         setContratos(lista)
         setTecnicosCampo(tecnicos.filter((t) => t.ativo !== false).map((t) => t.tecnico))
 
-        // Régua de visitas: só chamados da fila "Campo" — o servidor já filtra.
-        let query = supabase
-          .from('support_records')
-          .select('cliente, departamento, tecnico, data_chamado')
-          .ilike('departamento', 'Campo')
-        if (startDate) query = query.gte('data_chamado', startDate)
-        if (endDate) query = query.lte('data_chamado', endDate)
-
         // PostgREST corta em 1.000 linhas: busca em lotes como o fetchSupportRecords.
+        // A query é RECONSTRUÍDA a cada lote: o builder do supabase-js é mutável
+        // (issue supabase-js #767) e reusá-lo entre awaits acumula filtros/range
+        // de forma imprevisível — era isso que fazia o ranking ignorar o período.
         const all: SupportRecord[] = []
         const PAGE = 1000
         for (let from = 0; ; from += PAGE) {
+          let query = supabase
+            .from('support_records')
+            .select('cliente, departamento, tecnico, data_chamado')
+            .ilike('departamento', 'Campo')
+          if (startDate) query = query.gte('data_chamado', startDate)
+          if (endDate) query = query.lte('data_chamado', endDate)
           const { data, error } = await query.range(from, from + PAGE - 1)
           if (error) throw error
           const rows = (data ?? []) as SupportRecord[]
@@ -91,7 +92,16 @@ export function RankingVisitasPeriodo({
           if (rows.length < PAGE) break
         }
         if (!vivo) return
-        setRecords(all)
+        // Recorte de período em memória, MESMA régua de comparação de strings
+        // do dashboard de horas (carregarHorasDashboard) — garantia extra de
+        // que a contagem respeita exatamente o período do resto da tela.
+        const noPeriodo = all.filter((r) => {
+          const data = (r.data_chamado ?? '').slice(0, 10)
+          if (startDate && (!data || data < startDate)) return false
+          if (endDate && (!data || data > endDate)) return false
+          return true
+        })
+        setRecords(noPeriodo)
       } catch (err) {
         console.error('Erro ao carregar o ranking de visitas (/horas):', err)
         if (vivo) setErro('Não foi possível carregar o ranking de visitas.')
