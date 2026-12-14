@@ -35,6 +35,7 @@ import type { ClientContract } from '@/services/contratos'
 import { contratoDoCliente, contrastarComContrato } from '@/lib/contrato-contraste'
 import { ContratosResumoEstouro } from '@/components/horas/ContratosResumoEstouro'
 import { SeloVisitasEstouro } from '@/components/horas/SeloVisitasEstouro'
+import { RankingVisitasPeriodo } from '@/components/horas/RankingVisitasPeriodo'
 
 type PeriodPreset =
   | 'este-mes'
@@ -418,6 +419,17 @@ export default function Horas() {
 
       {/* CONTRATOS DE VISITAS: clientes que demandaram além das fixas / estouraram o total */}
       <SeloVisitasEstouro startDate={range.startDate} endDate={range.endDate} />
+
+      {/* RANKING DE VISITAS DO PERÍODO: mesma régua dos contratos de visitas
+          (Campo + técnico de campo), clientes com ao menos 1 visita */}
+      <RankingVisitasPeriodo
+        startDate={range.startDate}
+        endDate={range.endDate}
+        periodoLabel={range.label}
+        buscaCliente={buscaCliente}
+        buscaTecnico={buscaTecnico}
+        aoAbrirCliente={navegarParaChamadosDoCliente}
+      />
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5">
