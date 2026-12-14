@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CalendarCheck,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   TriangleAlert,
   UserCheck,
 } from 'lucide-react'
+import { ITENS_POR_PAGINA, PaginacaoLista } from '@/components/horas/PaginacaoLista'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -148,6 +149,18 @@ export function ContratosVisitasPanel({
       })
   }, [contratos, visitasPorCliente])
 
+  // Lista de gestao: TODOS os clientes cadastrados, ordem alfabetica estavel
+  // (paginação de 10 em 10). Na /horas (somenteResumo) mantém o agrupamento
+  // por risco, que fica na frente do resumo de clientes em risco.
+  const linhasGestao = useMemo(
+    () =>
+      [...linhas].sort((a, b) =>
+        a.contrato.cliente.localeCompare(b.contrato.cliente, 'pt-BR', { sensitivity: 'base' }),
+      ),
+    [linhas],
+  )
+  const fonteLista = somenteResumo ? linhas : linhasGestao
+
   const emRisco = useMemo(
     () =>
       linhas.filter(
@@ -163,9 +176,28 @@ export function ContratosVisitasPanel({
 
   const filtrados = useMemo(() => {
     const termo = normalizarBuscaNome(busca)
-    if (!termo) return linhas
-    return linhas.filter((l) => normalizarBuscaNome(l.contrato.cliente).includes(termo))
-  }, [linhas, busca])
+    // A busca filtra sobre TODOS os registros (não só da página atual).
+    if (!termo) return fonteLista
+    return fonteLista.filter((l) => normalizarBuscaNome(l.contrato.cliente).includes(termo))
+  }, [fonteLista, busca])
+
+  // Paginação de 10 em 10 (mesma régua do painel de contratos de horas): a
+  // busca filtra sobre a lista inteira e recomeça na página 1; ao trocar de
+  // página a lista rola de volta ao topo.
+  const [pagina, setPagina] = useState(1)
+  const listaRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    setPagina(1)
+  }, [busca])
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / ITENS_POR_PAGINA))
+  const paginaAtual = Math.min(pagina, totalPaginas)
+  const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA
+  const paginaDeLinhas = filtrados.slice(inicio, inicio + ITENS_POR_PAGINA)
+
+  const mudarPagina = (nova: number) => {
+    setPagina(nova)
+    listaRef.current?.scrollIntoView({ block: 'start' })
+  }
 
   // Autocomplete: nomes dos chamados que batem com o que está digitado
   const [focoCliente, setFocoCliente] = useState(false)
@@ -365,7 +397,7 @@ export function ContratosVisitasPanel({
         </div>
       )}
 
-      {linhas.length === 0 ? (
+      {contratos.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-5 text-center">
           <CalendarCheck className="w-7 h-7 text-slate-300 mx-auto mb-2" />
           <p className="text-xs font-semibold text-slate-600">
@@ -377,8 +409,8 @@ export function ContratosVisitasPanel({
           </p>
         </div>
       ) : (
-        <div className="space-y-2">
-          {filtrados.map(({ contrato, usadas, contraste }) => {
+        <div className="space-y-2" ref={listaRef}>
+          {paginaDeLinhas.map(({ contrato, usadas, contraste }) => {
             const nivel = contraste?.nivel ?? 'verde'
             const cores = CORES_NIVEL[nivel]
             const proporcao =
@@ -427,6 +459,7 @@ export function ContratosVisitasPanel({
                           variant="ghost"
                           size="sm"
                           onClick={() => abrirEdicao(contrato)}
+                          aria-label={`Editar contrato de visitas de ${contrato.cliente}`}
                           className="h-7 w-7 p-0 text-slate-400 hover:text-teal-700"
                           title="Editar contrato de visitas"
                         >
@@ -436,6 +469,7 @@ export function ContratosVisitasPanel({
                           variant="ghost"
                           size="sm"
                           onClick={() => setShowConfirmDelete(contrato)}
+                          aria-label={`Excluir contrato de visitas de ${contrato.cliente}`}
                           className="h-7 w-7 p-0 text-slate-400 hover:text-red-600"
                           title="Excluir contrato de visitas"
                         >
@@ -473,6 +507,13 @@ export function ContratosVisitasPanel({
           })}
           {filtrados.length === 0 && (
             <p className="text-xs text-slate-400 py-2">Nenhum contrato encontrado na busca.</p>
+          )}
+          {!somenteResumo && (
+            <PaginacaoLista
+              pagina={paginaAtual}
+              totalPaginas={totalPaginas}
+              onMudarPagina={mudarPagina}
+            />
           )}
         </div>
       )}

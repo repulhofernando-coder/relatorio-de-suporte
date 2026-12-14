@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, Pencil, Plus, Search, Trash2, TriangleAlert } from 'lucide-react'
+import { ITENS_POR_PAGINA, PaginacaoLista } from '@/components/horas/PaginacaoLista'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -25,6 +26,9 @@ import type { ClientContract } from '@/services/contratos'
  * Gestão de contratos de horas por cliente (somente admin). Cadastro, edição
  * e exclusão de contratos: cliente, horas contratadas mensais, se o contrato é
  * cumulativo e, se for, em quantos meses ele se acumula (vazio quando não).
+ *
+ * Lista paginada de 10 em 10, em ordem alfabética estável; a busca filtra
+ * sobre TODOS os contratos (não só da página atual) e volta para a página 1.
  */
 
 interface ContratosPanelProps {
@@ -81,10 +85,32 @@ export function ContratosPanel({
   }, [form.cliente, clientesSugeridos, contratos])
 
   const filtrados = useMemo(() => {
+    // Ordem alfabética estável para a paginação fazer sentido entre navegações.
+    const ordenados = [...contratos].sort((a, b) =>
+      a.cliente.localeCompare(b.cliente, 'pt-BR', { sensitivity: 'base' }),
+    )
     const termo = normalizarBuscaNome(busca)
-    if (!termo) return contratos
-    return contratos.filter((c) => normalizarBuscaNome(c.cliente).includes(termo))
+    if (!termo) return ordenados
+    return ordenados.filter((c) => normalizarBuscaNome(c.cliente).includes(termo))
   }, [contratos, busca])
+
+  // Paginação (10 por página): a busca filtra sobre TODOS e recomeça na página 1.
+  const [pagina, setPagina] = useState(1)
+  const listaRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    // Nova busca: resultado sobre a lista inteira, recomeça na página 1.
+    setPagina(1)
+  }, [busca])
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / ITENS_POR_PAGINA))
+  const paginaAtual = Math.min(pagina, totalPaginas)
+  const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA
+  const paginaDeContratos = filtrados.slice(inicio, inicio + ITENS_POR_PAGINA)
+
+  const mudarPagina = (nova: number) => {
+    setPagina(nova)
+    // Volta ao topo da lista para o usuário não se perder ao paginar.
+    listaRef.current?.scrollIntoView({ block: 'start' })
+  }
 
   const abrirNovo = () => {
     setForm(FORM_VAZIO)
@@ -207,8 +233,8 @@ export function ContratosPanel({
           </p>
         </div>
       ) : (
-        <div className="space-y-2">
-          {filtrados.map((c) => (
+        <div className="space-y-2" ref={listaRef}>
+          {paginaDeContratos.map((c) => (
             <div
               key={c.id}
               className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/40 px-4 py-2.5"
@@ -229,6 +255,7 @@ export function ContratosPanel({
                   variant="ghost"
                   size="sm"
                   onClick={() => abrirEdicao(c)}
+                  aria-label={`Editar contrato de ${c.cliente}`}
                   className="h-7 w-7 p-0 text-slate-400 hover:text-teal-700"
                   title="Editar contrato"
                 >
@@ -238,6 +265,7 @@ export function ContratosPanel({
                   variant="ghost"
                   size="sm"
                   onClick={() => setShowConfirmDelete(c)}
+                  aria-label={`Excluir contrato de ${c.cliente}`}
                   className="h-7 w-7 p-0 text-slate-400 hover:text-red-600"
                   title="Excluir contrato"
                 >
@@ -249,6 +277,11 @@ export function ContratosPanel({
           {filtrados.length === 0 && (
             <p className="text-xs text-slate-400 py-2">Nenhum contrato encontrado na busca.</p>
           )}
+          <PaginacaoLista
+            pagina={paginaAtual}
+            totalPaginas={totalPaginas}
+            onMudarPagina={mudarPagina}
+          />
         </div>
       )}
 
