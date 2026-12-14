@@ -25,8 +25,12 @@ import type { SupportRecord } from '@/types/support'
  * visitas cadastrado, exibe a meta ao lado (ex.: "4 de 4 fixas/mês").
  *
  * Respeita o período da tela (preset mês/ano ou datas personalizadas) e as
- * buscas de cliente/técnico aplicadas aos chamados já carregados (sem nova
+ * buscas de cliente/técnico aplicados aos chamados já carregados (sem nova
  * query). Fonte: support_records (como o selo de visitas e o painel /contratos).
+ *
+ * v0.0.123: mantém a correção v0.0.122 (query reconstruída a cada lote +
+ * recorte de período em memória) — este comentário força um bundle com hash
+ * novo para o preview servir o build atualizado.
  */
 
 interface RankingVisitasProps {
