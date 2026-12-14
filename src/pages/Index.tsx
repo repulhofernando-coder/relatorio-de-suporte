@@ -6,6 +6,7 @@ import {
   fetchDepartamentosEmUso,
   fetchDepartmentCapacity,
   createSavedReport,
+  existeChamadoNoPeriodo,
   FetchSupportRecordsParams,
 } from '@/services/support'
 import {
@@ -238,6 +239,27 @@ function isAbertoPorTecnico(r: SupportRecord, tecnicosConhecidos: Set<string>): 
   return Boolean(abertoPor) && tecnicosConhecidos.has(normalizeHeader(abertoPor))
 }
 
+/**
+ * Placeholder discreto dos painéis pesados de baixo da página (benchmarks,
+ * capacidade por departamento) enquanto o carregamento adiado não dispara.
+ */
+function SkeletonPainelPesado({ label }: { label: string }) {
+  return (
+    <div
+      className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200/80"
+      role="status"
+      aria-label={`Carregando ${label}…`}
+    >
+      <div className="flex items-center justify-between mb-4">
+        <div className="h-4 w-56 bg-slate-100 rounded animate-pulse" />
+        <div className="h-4 w-24 bg-slate-100 rounded animate-pulse" />
+      </div>
+      <div className="h-32 bg-slate-50 rounded-xl animate-pulse" />
+      <p className="sr-only">Carregando {label}…</p>
+    </div>
+  )
+}
+
 export default function Index() {
   const navigate = useNavigate()
   const { isAdmin } = useAuth()
@@ -278,6 +300,29 @@ export default function Index() {
   // Histórico completo da projeção (support_records, sem filtro de período)
   const [projecaoHistorico, setProjecaoHistorico] = useState<RegistroComMes[] | null>(null)
   const [loadingProjecao, setLoadingProjecao] = useState(true)
+
+  // Carregamento ADIADO: painéis pesados (projeção, benchmark, capacidade)
+  // esperam o paint inicial dos cards e rankings principais.
+  const [painelPesadoAtivo, setPainelPesadoAtivo] = useState(false)
+  useEffect(() => {
+    if (!inicializado || painelPesadoAtivo) return
+    const disparar = () => setPainelPesadoAtivo(true)
+    const ric = (window as any).requestIdleCallback as
+      | ((cb: () => void, opts?: { timeout: number }) => number)
+      | undefined
+    let timer: number | undefined
+    if (typeof ric === 'function') {
+      ric(disparar, { timeout: 1500 })
+    } else {
+      timer = window.setTimeout(disparar, 300)
+    }
+    return () => {
+      if (typeof ric === 'function' && (window as any).cancelIdleCallback) {
+        ;(window as any).cancelIdleCallback(1)
+      }
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [inicializado, painelPesadoAtivo])
 
   // Lançamentos de horas (time_logs) — alimentam o Top 3 do card do técnico
   const [timeLogs, setTimeLogs] = useState<TimeLogRecord[]>([])
@@ -395,11 +440,13 @@ export default function Index() {
         const y = now.getFullYear()
         const m = String(now.getMonth() + 1).padStart(2, '0')
         const lastDay = new Date(y, now.getMonth() + 1, 0).getDate()
-        const mesAtual = await fetchSupportRecords({
-          startDate: `${y}-${m}-01`,
-          endDate: `${y}-${m}-${String(lastDay).padStart(2, '0')}`,
-        })
-        if (mesAtual.length === 0) {
+        // Detecção do período padrão com count exato (head: true) — não baixa
+        // as linhas do mês; loadData busca os registros em seguida.
+        const temChamados = await existeChamadoNoPeriodo(
+          `${y}-${m}-01`,
+          `${y}-${m}-${String(lastDay).padStart(2, '0')}`,
+        )
+        if (!temChamados) {
           setPreset('tudo')
           setActiveDateRange(getPresetDates('tudo'))
         } else {
@@ -488,8 +535,10 @@ export default function Index() {
 
   // PROJEÇÃO DE CHAMADOS (mês corrente, sempre na base completa — ignora o
   // período dos chips): histórico de 4 meses + mês corrente, por departamento.
+  // Carregamento ADIADO (painel pesado): só dispara depois do paint inicial,
+  // junto dos outros painéis de baixo da página.
   useEffect(() => {
-    if (!inicializado) return
+    if (!inicializado || !painelPesadoAtivo) return
     let ativo = true
     setLoadingProjecao(true)
     carregarProjecaoHistorico()
@@ -1847,12 +1896,16 @@ export default function Index() {
           </div>
 
           {/* PAINEL BENCHMARK: Comparativo de Desempenho (Sua Operação Real vs Cenário Ideal N1 Remoto / N2 vs Diagnóstico Gerencial) */}
-          <BenchmarkPanel
-            records={records}
-            capacities={capacities}
-            loading={loading}
-            selectedDepartamento={departamentoFiltro}
-          />
+          {painelPesadoAtivo ? (
+            <BenchmarkPanel
+              records={records}
+              capacities={capacities}
+              loading={loading}
+              selectedDepartamento={departamentoFiltro}
+            />
+          ) : (
+            <SkeletonPainelPesado label="Comparativo de desempenho (benchmarks)" />
+          )}
 
           {/* Painel: Clientes que usam o suporte de forma errada (mais aberturas por técnicos do que pelo cliente) */}
           <ClientesUsoInadequadoPanel
@@ -1862,15 +1915,19 @@ export default function Index() {
           />
 
           {/* Capacidade por departamento (chamados ÷ técnicos, média/dia, aviso de limite) */}
-          <CapacityPanel
-            records={recordsCapacidade}
-            capacities={capacities}
-            loading={loading}
-            onGoToConfig={() => navigate('/equipes')}
-            startDate={activeDateRange.startDate}
-            endDate={activeDateRange.endDate}
-            periodLabel={activeDateRange.label}
-          />
+          {painelPesadoAtivo ? (
+            <CapacityPanel
+              records={recordsCapacidade}
+              capacities={capacities}
+              loading={loading}
+              onGoToConfig={() => navigate('/equipes')}
+              startDate={activeDateRange.startDate}
+              endDate={activeDateRange.endDate}
+              periodLabel={activeDateRange.label}
+            />
+          ) : (
+            <SkeletonPainelPesado label="Capacidade por departamento" />
+          )}
 
           {/* ÚLTIMOS REGISTROS IMPORTADOS */}
           <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200/80">

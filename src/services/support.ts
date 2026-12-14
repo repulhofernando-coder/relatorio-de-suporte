@@ -172,6 +172,24 @@ export async function fetchSupportRecords(
 }
 
 /**
+ * Verifica se existe QUALQUER chamado no período sem baixar as linhas
+ * (count exato com head: true — o Postgres só lê os índices). Usado pela
+ * Visão Geral apenas para escolher o período padrão: antes o inicializador
+ * baixava o mês inteiro de registros e em seguida loadData baixava de novo.
+ */
+export async function existeChamadoNoPeriodo(startDate: string, endDate: string): Promise<boolean> {
+  const { count, error } = await supabase
+    .from('support_records')
+    .select('id', { count: 'exact', head: true })
+    .gte('data_chamado', startDate)
+    .lte('data_chamado', endDate)
+  if (error) {
+    throw new Error(`Erro ao verificar registros do período: ${error.message}`)
+  }
+  return (count ?? 0) > 0
+}
+
+/**
  * Remove linhas com a mesma chave de conflito (`numero`) dentro da lista.
  * O ON CONFLICT DO UPDATE do Postgres recusa duas linhas com a mesma chave no
  * mesmo comando; mantém a ÚLTIMA ocorrência de cada chave (a linha mais recente
