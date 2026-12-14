@@ -1,18 +1,34 @@
 import { useMemo } from 'react'
 import { AlertTriangle, FileText } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
-import { contratoDoCliente, contrastarComContrato } from '@/lib/contrato-contraste'
+import {
+  contratoDoCliente,
+  consumoParaContraste,
+  contrastarComContrato,
+} from '@/lib/contrato-contraste'
 import type { ClientContract } from '@/services/contratos'
 
 /**
- * Resumo compacto dos clientes cujo consumo (média mensal) está acima das
- * horas contratadas. Visível para admin e colaborador, antes do ranking.
+ * Resumo compacto dos clientes cujo consumo está acima do contratado.
+ * Cumulativos (banco de horas): consumo ACUMULADO da janela vs contratado
+ * acumulado — o histórico completo alimenta o contraste. Não cumulativos:
+ * média mensal do período vs contratado/mês (regra anterior intacta).
+ * Visível para admin e colaborador, antes do ranking.
  */
 
 interface ContratosResumoEstouroProps {
   contratos: ClientContract[]
-  /** Média mensal por cliente (nome exato de time_logs) da visão atual. */
-  mediaMensalPorCliente: Map<string, { mediaHorasPorMes: number | null }>
+  /** Média mensal e consumo por mês por cliente (nome exato de time_logs) da visão atual. */
+  mediaMensalPorCliente: Map<
+    string,
+    { mediaHorasPorMes: number | null; consumoPorMes?: Record<string, number> }
+  >
+  /**
+   * Consumo por mês ("AAAA-MM" → horas) por cliente do HISTÓRICO COMPLETO
+   * (sem filtro de período) — necessário para o saldo acumulado do banco de
+   * horas dos contratos cumulativos.
+   */
+  consumoCompletoPorCliente?: Map<string, Record<string, number>>
   /** Título do selo (default: "Contratos acima do contratado"). */
   titulo?: string
 }
@@ -20,6 +36,7 @@ interface ContratosResumoEstouroProps {
 export function ContratosResumoEstouro({
   contratos,
   mediaMensalPorCliente,
+  consumoCompletoPorCliente,
   titulo = 'Contratos acima do contratado',
 }: ContratosResumoEstouroProps) {
   const estourados = useMemo(() => {
@@ -28,12 +45,17 @@ export function ContratosResumoEstouro({
       if (media?.mediaHorasPorMes == null) continue
       const contrato = contratoDoCliente(cliente, contratos)
       if (!contrato) continue
-      const contraste = contrastarComContrato(media.mediaHorasPorMes, contrato)
+      const consumo = consumoParaContraste(
+        contrato,
+        media.consumoPorMes ?? null,
+        consumoCompletoPorCliente?.get(cliente) ?? null,
+      )
+      const contraste = contrastarComContrato(media.mediaHorasPorMes, contrato, consumo)
       if (contraste?.estourou) out.push({ cliente, texto: contraste.texto })
     }
     // Maiores estouros primeiro (proporção consumo/contrato)
     return out.slice(0, 5)
-  }, [contratos, mediaMensalPorCliente])
+  }, [contratos, mediaMensalPorCliente, consumoCompletoPorCliente])
 
   if (estourados.length === 0) return null
 

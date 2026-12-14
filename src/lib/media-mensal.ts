@@ -23,6 +23,12 @@ export interface MediaMensalCliente {
   totalHoras: number
   /** totalHoras ÷ mesesComDados (2 casas) — null quando sem mês com dados. */
   mediaHorasPorMes: number | null
+  /**
+   * Horas consumidas por mês ("AAAA-MM" → horas, 2 casas) — base do banco de
+   * horas dos contratos cumulativos (lib/contrato-contraste.ts). Só tem meses
+   * com lançamento COM data; lançamentos sem data continuam no totalHoras.
+   */
+  consumoPorMes: Record<string, number>
 }
 
 /** "AAAA-MM" extraído de data_lancamento ("2025-10-31" → "2025-10"); null sem data válida. */
@@ -40,20 +46,34 @@ export function mesDeDataLancamento(data: string | null | undefined): string | n
 export function calcularMediaMensalPorCliente(
   logs: TimeLogLike[],
 ): Map<string, MediaMensalCliente> {
-  const mapa = new Map<string, { minutos: number; meses: Set<string> }>()
+  const mapa = new Map<
+    string,
+    { minutos: number; meses: Set<string>; consumo: Map<string, number> }
+  >()
 
   for (const log of logs) {
     const cliente = log.cliente?.trim() || 'Sem cliente'
-    const entry = mapa.get(cliente) || { minutos: 0, meses: new Set<string>() }
+    const entry = mapa.get(cliente) || {
+      minutos: 0,
+      meses: new Set<string>(),
+      consumo: new Map<string, number>(),
+    }
     entry.minutos += log.minutos || 0
     const mes = mesDeDataLancamento(log.data_lancamento)
-    if (mes) entry.meses.add(mes)
+    if (mes) {
+      entry.meses.add(mes)
+      // Consumo por mês — crédito para o banco de horas dos cumulativos
+      // (lançamentos sem data não têm mês: somam só no totalHoras).
+      entry.consumo.set(mes, (entry.consumo.get(mes) ?? 0) + (log.minutos || 0) / 60)
+    }
     mapa.set(cliente, entry)
   }
 
   return new Map(
     Array.from(mapa.entries()).map(([cliente, e]) => {
       const totalHoras = Math.round((e.minutos / 60) * 100) / 100
+      const consumoPorMes: Record<string, number> = {}
+      for (const [mes, horas] of e.consumo) consumoPorMes[mes] = Math.round(horas * 100) / 100
       return [
         cliente,
         {
@@ -62,6 +82,7 @@ export function calcularMediaMensalPorCliente(
           totalHoras,
           mediaHorasPorMes:
             e.meses.size > 0 ? Math.round((totalHoras / e.meses.size) * 100) / 100 : null,
+          consumoPorMes,
         },
       ]
     }),

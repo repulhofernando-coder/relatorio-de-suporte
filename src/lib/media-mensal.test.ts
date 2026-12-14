@@ -46,7 +46,17 @@ describe('calcularMediaMensalPorCliente', () => {
       mesesComDados: 2,
       totalHoras: 70,
       mediaHorasPorMes: 35,
+      consumoPorMes: { '2025-01': 20, '2025-10': 50 },
     })
+  })
+
+  it('soma o consumo por mês (base do banco de horas dos cumulativos)', () => {
+    const logs = [
+      log({ cliente: 'DVC', data_lancamento: '2026-11-05', minutos: 420 }), // 7h
+      log({ cliente: 'DVC', data_lancamento: '2026-12-10', minutos: 264 }), // 4,4h
+    ]
+    const media = calcularMediaMensalPorCliente(logs).get('DVC')
+    expect(media?.consumoPorMes).toEqual({ '2026-11': 7, '2026-12': 4.4 })
   })
 
   it('mês parcial conta como cheio (lançamento em 31/10 = outubro inteiro)', () => {
@@ -79,7 +89,9 @@ describe('calcularMediaMensalPorCliente', () => {
       mesesComDados: 1,
       totalHoras: 20,
       mediaHorasPorMes: 20,
+      consumoPorMes: { '2025-10': 10 },
     })
+    expect(mapa.get('Épsilon')?.consumoPorMes).toEqual({})
     expect(mapa.get('Épsilon')?.mediaHorasPorMes).toBeNull()
     expect(mapa.get('Épsilon')?.mesesComDados).toBe(0)
   })

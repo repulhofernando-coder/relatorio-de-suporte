@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw, FileClock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ContratosPanel } from '@/components/horas/ContratosPanel'
@@ -9,6 +9,8 @@ import type { ClientContract } from '@/services/contratos'
 import { fetchClientVisitContracts } from '@/services/contratos-visitas'
 import type { ClientVisitContract } from '@/services/contratos-visitas'
 import { fetchTimeLogs } from '@/services/horas'
+import { agregarConsumoPorMesPorCliente } from '@/lib/contrato-contraste'
+import { dedupeHoras } from '@/lib/horas-dedupe'
 import { fetchFieldTechnicians } from '@/services/field-tecnicos'
 import type { FieldTechnician } from '@/services/field-tecnicos'
 import { fetchSupportRecords } from '@/services/support'
@@ -26,6 +28,10 @@ export default function Contratos() {
   const [contratosVisitas, setContratosVisitas] = useState<ClientVisitContract[]>([])
   const [tecnicosCampo, setTecnicosCampo] = useState<FieldTechnician[]>([])
   const [clientesSugeridos, setClientesSugeridos] = useState<string[]>([])
+  /** Consumo por mês ("AAAA-MM" → horas) por cliente — histórico completo de time_logs. */
+  const [consumoPorCliente, setConsumoPorCliente] = useState<Map<string, Record<string, number>>>(
+    new Map(),
+  )
   /** Chamados de todo o histórico — contagem de visitas respeita o período escolhido no painel. */
   const [records, setRecords] = useState<SupportRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -48,6 +54,9 @@ export default function Contratos() {
       setContratosVisitas(listaVisitas)
       setTecnicosCampo(tecnicos)
       setRecords(chamados)
+      // Banco de horas: consumo por mês ("AAAA-MM") por cliente do histórico
+      // completo, deduplicado — alimenta o "Saldo acumulado" do painel.
+      setConsumoPorCliente(agregarConsumoPorMesPorCliente(dedupeHoras(logs).logs))
       const nomes = new Set<string>()
       for (const log of logs) {
         const cliente = log.cliente?.trim()
@@ -120,6 +129,7 @@ export default function Contratos() {
           contratos={contratos}
           onRecarregar={() => carregar(true)}
           clientesSugeridos={clientesSugeridos}
+          consumoPorCliente={consumoPorCliente}
         />
       )}
 

@@ -28,6 +28,8 @@ import type { HorasPorDepartamento } from '@/lib/tempo-horas'
 import { uniaoDepartamentosHoras } from '@/lib/departamentos'
 import { fetchDepartmentCapacity } from '@/services/support'
 import { calcularMediaMensalPorCliente, formatarMediaMensalCompacta } from '@/lib/media-mensal'
+import { dedupeHoras } from '@/lib/horas-dedupe'
+import { agregarConsumoPorMesPorCliente, consumoParaContraste } from '@/lib/contrato-contraste'
 import { exportarHorasDashboard } from '@/lib/exportar-horas'
 import { useToast } from '@/hooks/use-toast'
 import { fetchClientContracts } from '@/services/contratos'
@@ -106,14 +108,26 @@ export default function Horas() {
   const [buscaTecnico, setBuscaTecnico] = useState('')
   // Contratos de horas por cliente: contrastar a média mensal com o contratado
   const [contratos, setContratos] = useState<ClientContract[]>([])
+  /**
+   * Consumo por mês ("AAAA-MM" → horas) por cliente — do HISTÓRICO COMPLETO de
+   * time_logs (sem filtro de período): o banco de horas dos contratos cumulativos
+   * acumula saldo pela janela toda (ex.: 12 meses), não só pelo período da tela.
+   */
+  const [consumoCompletoPorCliente, setConsumoCompletoPorCliente] = useState<
+    Map<string, Record<string, number>>
+  >(new Map())
 
   // Lista de departamentos disponíveis: união dos rótulos de time_logs
   // (normalizados para o nome natural do setor), das metas de Equipes e dos
   // departamentos de chamados — inclui setores que só existem nas horas.
+  // A MESMA busca alimenta o consumo histórico do banco de horas.
   useEffect(() => {
     fetchTimeLogs()
       .then((logs) => {
         setDepartamentosEmUso(uniaoDepartamentosHoras(logs.map((l) => l.departamento)))
+        // Dedupe antes de agregar: lançamentos duplicados (mesmo tíquete +
+        // técnico, intervalo coberto) não podem inflar o banco de horas.
+        setConsumoCompletoPorCliente(agregarConsumoPorMesPorCliente(dedupeHoras(logs).logs))
       })
       .catch((err) => console.error('Erro ao buscar departamentos:', err))
     fetchDepartmentCapacity()
@@ -207,6 +221,25 @@ export default function Horas() {
     [visao],
   )
   const mediaMensalDe = (cliente: string) => mediaMensalPorCliente.get(cliente) ?? null
+
+  // Contraste por cliente: cumulativos usam o consumo da JANELA COMPLETA (banco
+  // de horas); não cumulativos, o do período da tela — regra anterior intacta.
+  const contrasteDe = useCallback(
+    (
+      cliente: string,
+      doPeriodo: { mediaHorasPorMes: number | null; consumoPorMes?: Record<string, number> } | null,
+    ) => {
+      const contrato = contratoDoCliente(cliente, contratos)
+      if (!contrato) return null
+      const consumo = consumoParaContraste(
+        contrato,
+        doPeriodo?.consumoPorMes ?? null,
+        consumoCompletoPorCliente.get(cliente) ?? null,
+      )
+      return contrastarComContrato(doPeriodo?.mediaHorasPorMes ?? null, contrato, consumo)
+    },
+    [contratos, consumoCompletoPorCliente],
+  )
 
   const maxHorasCliente = useMemo(
     () => visao?.porCliente.reduce((acc, c) => Math.max(acc, c.totalHoras), 0) ?? 0,
@@ -415,6 +448,7 @@ export default function Horas() {
       <ContratosResumoEstouro
         contratos={contratos}
         mediaMensalPorCliente={mediaMensalPorCliente}
+        consumoCompletoPorCliente={consumoCompletoPorCliente}
         titulo="Contratos de horas acima do contratado"
       />
 
@@ -666,10 +700,7 @@ export default function Horas() {
           <div className="space-y-3">
             {visao.porCliente.map((c, idx) => {
               const media = mediaMensalDe(c.cliente)
-              const contraste = contrastarComContrato(
-                media?.mediaHorasPorMes ?? null,
-                contratoDoCliente(c.cliente, contratos),
-              )
+              const contraste = contrasteDe(c.cliente, media)
               return (
                 <div
                   key={c.cliente}

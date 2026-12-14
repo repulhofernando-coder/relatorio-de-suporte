@@ -19,6 +19,7 @@ import { traduzirErro } from '@/lib/erros'
 import { normalizarBuscaNome } from '@/lib/busca-horas'
 import { formatarHorasDecimaisLegivel } from '@/lib/duracao'
 import { parseHoras } from '@/lib/horas-spreadsheet'
+import { bancoDeHoras, consumoPorMesDoCliente } from '@/lib/contrato-contraste'
 import { deleteClientContract, upsertClientContract } from '@/services/contratos'
 import type { ClientContract } from '@/services/contratos'
 
@@ -38,6 +39,11 @@ interface ContratosPanelProps {
   onRecarregar: () => Promise<void> | void
   /** Nomes de clientes do ranking de /horas — alimenta o autocomplete. */
   clientesSugeridos?: string[]
+  /**
+   * Consumo por mês ("AAAA-MM" → horas) por cliente do histórico completo —
+   * exibe o saldo acumulado do banco de horas dos contratos cumulativos.
+   */
+  consumoPorCliente?: Map<string, Record<string, number>>
 }
 
 interface FormState {
@@ -60,6 +66,7 @@ export function ContratosPanel({
   contratos,
   onRecarregar,
   clientesSugeridos = [],
+  consumoPorCliente,
 }: ContratosPanelProps) {
   const { toast } = useToast()
   const [busca, setBusca] = useState('')
@@ -248,6 +255,14 @@ export function ContratosPanel({
                   {c.cumulativo && c.periodo_meses
                     ? `cumulativo — acumula em ${c.periodo_meses} meses`
                     : 'não cumulativo'}
+                  {c.cumulativo &&
+                    (() => {
+                      const b = bancoDeHoras(
+                        c,
+                        consumoPorMesDoCliente(c.cliente, consumoPorCliente),
+                      )
+                      return ` · saldo acumulado: ${formatarHorasDecimaisLegivel(b.saldoAcumulado)}`
+                    })()}
                 </p>
               </div>
               <div className="flex items-center gap-1 shrink-0">

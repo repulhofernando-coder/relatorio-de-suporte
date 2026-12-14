@@ -42,6 +42,8 @@ export interface ResumoHorasClienteData {
   mesesComDados: number
   /** totalHoras ÷ meses com dados — null quando nenhum lançamento tem data. */
   mediaHorasPorMes: number | null
+  /** Horas por mês ("AAAA-MM" → horas) — base do banco de horas dos cumulativos. */
+  consumoPorMes: Record<string, number>
 }
 
 /**
@@ -67,12 +69,17 @@ export function agregarHorasDoCliente(
   const tickets = new Set<string>()
   const tecnicos = new Map<string, { minutos: number; tickets: Set<string> }>()
   const meses = new Set<string>()
+  const consumoPorMes: Record<string, number> = {}
 
   for (const log of logsDoCliente) {
     totalMinutos += log.minutos || 0
     if (log.numero_ticket) tickets.add(log.numero_ticket)
     const mes = mesDeDataLancamento(log.data_lancamento)
-    if (mes) meses.add(mes)
+    if (mes) {
+      meses.add(mes)
+      consumoPorMes[mes] =
+        Math.round(((consumoPorMes[mes] ?? 0) + (log.minutos || 0) / 60) * 100) / 100
+    }
 
     const tecnico = log.tecnico?.trim() || 'Sem técnico'
     const entry = tecnicos.get(tecnico) || { minutos: 0, tickets: new Set<string>() }
@@ -96,6 +103,7 @@ export function agregarHorasDoCliente(
     topTecnico: topTecnico ?? null,
     mesesComDados: meses.size,
     mediaHorasPorMes: meses.size > 0 ? Math.round((totalHoras / meses.size) * 100) / 100 : null,
+    consumoPorMes,
   }
 }
 
@@ -122,6 +130,8 @@ export function ResumoHorasCliente({
     return contrastarComContrato(
       resumo.mediaHorasPorMes,
       contratoDoCliente(resumo.clientePlanilha, contratos),
+      // Consumo mês a mês do próprio resumo — alimenta o banco de horas dos cumulativos.
+      resumo.consumoPorMes,
     )
   }, [resumo, contratos])
 
