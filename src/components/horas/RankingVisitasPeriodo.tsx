@@ -28,9 +28,10 @@ import type { SupportRecord } from '@/types/support'
  * buscas de cliente/técnico aplicados aos chamados já carregados (sem nova
  * query). Fonte: support_records (como o selo de visitas e o painel /contratos).
  *
- * v0.0.123: mantém a correção v0.0.122 (query reconstruída a cada lote +
- * recorte de período em memória) — este comentário força um bundle com hash
- * novo para o preview servir o build atualizado.
+ * v0.0.124: mantém a correção v0.0.122 (query reconstruída a cada lote +
+ * recorte de período em memória) e imprime a versão do bundle no console ao
+ * montar — serve de prova visível de que o browser está rodando ESTE build
+ * (o preview já serviu bundle antigo v0.0.121 com os valores acumulados).
  */
 
 interface RankingVisitasProps {
@@ -62,6 +63,14 @@ export function RankingVisitasPeriodo({
   const [tecnicosCampo, setTecnicosCampo] = useState<string[] | null>(null)
   const [records, setRecords] = useState<SupportRecord[] | null>(null)
   const [erro, setErro] = useState<string | null>(null)
+
+  // Prova de bundle: imprime a versão do build no console quando o quadro
+  // monta. Se o console NÃO mostrar esta linha, o browser está rodando um
+  // bundle antigo do preview (caso do bug 49 visitas em dezembro).
+  useEffect(() => {
+    // eslint-disable-next-line no-console
+    console.info('[Ranking de visitas] bundle v0.0.124 (recorte por período ativo)')
+  }, [])
 
   useEffect(() => {
     let vivo = true
