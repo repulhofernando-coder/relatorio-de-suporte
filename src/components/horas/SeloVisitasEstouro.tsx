@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CalendarCheck, TriangleAlert } from 'lucide-react'
 import { supabase } from '@/lib/supabase/client'
 import {
@@ -8,13 +8,22 @@ import {
 } from '@/lib/contrato-visitas'
 import { fetchClientVisitContracts } from '@/services/contratos-visitas'
 import { fetchFieldTechnicians } from '@/services/field-tecnicos'
+import { normalizarBuscaNome } from '@/lib/busca-horas'
 import type { ClientVisitContract } from '@/services/contratos-visitas'
 import type { SupportRecord } from '@/types/support'
 
 /**
  * Selo de contratos de VISITAS estourados no período (mesma estética do selo
  * de estouro de horas em /horas, ContratosResumoEstouro): carrega os contratos
- * de visitas e os chamados do período e lista os clientes em risco.
+ * de visitas e os chamados de Campo e lista os clientes em risco.
+ *
+ * v0.0.126 — mesma correção na causa raiz do RankingVisitasPeriodo: a base
+ * completa de chamados de Campo é carregada UMA VEZ por montagem (sem filtro
+ * de data no servidor — sem builder do supabase-js reutilizado entre awaits,
+ * issue #767, e sem corrida entre trocas de preset) e o período é aplicado
+ * DEPOIS, em memória, num ÚNICO useMemo que alimenta as contagens. A chave do
+ * cliente é o nome NORMALIZADO, para variantes do mesmo cliente somarem numa
+ * linha só.
  */
 
 interface SeloVisitasProps {
@@ -30,9 +39,12 @@ interface LinhaRisco {
 
 export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
   const [contratos, setContratos] = useState<ClientVisitContract[] | null>(null)
-  const [linhas, setLinhas] = useState<LinhaRisco[]>([])
+  const [tecnicosCampo, setTecnicosCampo] = useState<string[] | null>(null)
+  /** Base COMPLETA de chamados de Campo (todos os períodos), carregada 1 vez. */
+  const [base, setBase] = useState<SupportRecord[] | null>(null)
   const [erro, setErro] = useState<string | null>(null)
 
+  // Base carregada UMA VEZ por montagem — trocar período não refaz query.
   useEffect(() => {
     let vivo = true
     const carregar = async () => {
@@ -44,63 +56,28 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
         ])
         if (!vivo) return
         setContratos(lista)
-
-        // Régua de visitas NOVA: só chamados do departamento "Campo" com
-        // técnico na lista salva — o servidor já pode filtrar por departamento.
-        const nomesCampo = tecnicosCampo.filter((t) => t.ativo !== false).map((t) => t.tecnico)
+        setTecnicosCampo(tecnicosCampo.filter((t) => t.ativo !== false).map((t) => t.tecnico))
 
         // PostgREST corta em 1.000 linhas: busca em lotes como o fetchSupportRecords.
         // A query é RECONSTRUÍDA a cada lote: o builder do supabase-js é mutável
-        // (issue supabase-js #767) e reusá-lo entre awaits acumula filtros/range
-        // de forma imprevisível — isso fazia o selo ignorar o período.
+        // (issue supabase-js #767). SEM filtro de data: o recorte do período é
+        // feito em memória (useMemo abaixo), única fonte das contagens.
         const all: SupportRecord[] = []
         const PAGE = 1000
         for (let from = 0; ; from += PAGE) {
-          let query = supabase
+          const query = supabase
             .from('support_records')
             .select('cliente, departamento, tecnico, data_chamado')
             .ilike('departamento', 'Campo')
-          if (startDate) query = query.gte('data_chamado', startDate)
-          if (endDate) query = query.lte('data_chamado', endDate)
-          const { data, error } = await query.range(from, from + PAGE - 1)
+            .range(from, from + PAGE - 1)
+          const { data, error } = await query
           if (error) throw error
           const rows = (data ?? []) as SupportRecord[]
           all.push(...rows)
           if (rows.length < PAGE) break
         }
         if (!vivo) return
-
-        // Recorte de período em memória, MESMA régua de comparação de strings
-        // do dashboard de horas (carregarHorasDashboard) — garante que o selo
-        // nunca conte linha fora do range, mesmo com a paginação em lote.
-        const noPeriodo = all.filter((r) => {
-          const data = (r.data_chamado ?? '').slice(0, 10)
-          if (startDate && (!data || data < startDate)) return false
-          if (endDate && (!data || data > endDate)) return false
-          return true
-        })
-        const contagem = contarVisitasPorCliente(noPeriodo, nomesCampo)
-        const risco: LinhaRisco[] = []
-        for (const [cliente, usadas] of contagem) {
-          const contrato = contratoDeVisitasDoCliente(cliente, lista)
-          if (!contrato) continue // sem contrato de visitas não entra no selo
-          const contraste = contrastarVisitas(usadas, contrato)
-          if (contraste && (contraste.nivel === 'amarelo' || contraste.nivel === 'vermelho')) {
-            risco.push({
-              cliente: contrato.cliente,
-              texto: contraste.texto,
-              nivel: contraste.nivel,
-            })
-          }
-        }
-        risco.sort((a, b) =>
-          a.nivel === b.nivel
-            ? a.cliente.localeCompare(b.cliente, 'pt-BR')
-            : a.nivel === 'vermelho'
-              ? -1
-              : 1,
-        )
-        setLinhas(risco)
+        setBase(all)
       } catch (err) {
         console.error('Erro ao carregar contratos de visitas (selo /horas):', err)
         if (vivo) setErro('Não foi possível carregar os contratos de visitas.')
@@ -110,7 +87,59 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
     return () => {
       vivo = false
     }
-  }, [startDate, endDate])
+  }, [])
+
+  // Recorte de período em memória — ÚNICO recorte, comparando strings ISO
+  // (data_chamado.slice(0, 10) vs YYYY-MM-DD), mesma régua do dashboard.
+  const noPeriodo = useMemo(() => {
+    if (!base) return null
+    return base.filter((r) => {
+      const data = (r.data_chamado ?? '').slice(0, 10)
+      if (startDate && (!data || data < startDate)) return false
+      if (endDate && (!data || data > endDate)) return false
+      return true
+    })
+  }, [base, startDate, endDate])
+
+  const linhas = useMemo<LinhaRisco[]>(() => {
+    if (!noPeriodo || !tecnicosCampo || !contratos) return []
+    const contagem = contarVisitasPorCliente(noPeriodo, tecnicosCampo)
+
+    // Agrupa por nome NORMALIZADO: variantes do mesmo cliente somam numa
+    // única linha antes do contraste com o contrato.
+    const visitasPorChave = new Map<string, number>()
+    const nomePorChave = new Map<string, string>()
+    for (const [cliente, usadas] of contagem) {
+      const chave = normalizarBuscaNome(cliente)
+      if (!chave) continue
+      visitasPorChave.set(chave, (visitasPorChave.get(chave) ?? 0) + usadas)
+      const nomeAtual = nomePorChave.get(chave)
+      if (!nomeAtual || cliente.length > nomeAtual.length) nomePorChave.set(chave, cliente)
+    }
+
+    const risco: LinhaRisco[] = []
+    for (const [chave, usadas] of visitasPorChave) {
+      const cliente = nomePorChave.get(chave) ?? chave
+      const contrato = contratoDeVisitasDoCliente(cliente, contratos)
+      if (!contrato) continue // sem contrato de visitas não entra no selo
+      const contraste = contrastarVisitas(usadas, contrato)
+      if (contraste && (contraste.nivel === 'amarelo' || contraste.nivel === 'vermelho')) {
+        risco.push({
+          cliente: contrato.cliente,
+          texto: contraste.texto,
+          nivel: contraste.nivel,
+        })
+      }
+    }
+    risco.sort((a, b) =>
+      a.nivel === b.nivel
+        ? a.cliente.localeCompare(b.cliente, 'pt-BR')
+        : a.nivel === 'vermelho'
+          ? -1
+          : 1,
+    )
+    return risco
+  }, [noPeriodo, tecnicosCampo, contratos])
 
   if (erro) {
     return (
@@ -121,7 +150,8 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
     )
   }
 
-  if (contratos === null || linhas.length === 0) return null
+  if (contratos === null || tecnicosCampo === null || base === null || linhas.length === 0)
+    return null
 
   const estourados = linhas.filter((l) => l.nivel === 'vermelho').length
 

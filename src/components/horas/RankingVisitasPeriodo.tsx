@@ -18,20 +18,28 @@ import type { SupportRecord } from '@/types/support'
  * "Ranking de clientes por horas" da mesma tela: nome do cliente + quantidade
  * de visitas, ordenado do maior para o menor.
  *
- * Contagem: MESMA RÉGUA dos contratos de visitas (v0.0.114+,
- * src/lib/contrato-visitas.ts) — visita = chamado do departamento "Campo" cujo
- * técnico está na lista de Técnicos de Campo (field_technicians, ativos).
- * Clientes sem visitas no período não aparecem. Se o cliente tiver contrato de
- * visitas cadastrado, exibe a meta ao lado (ex.: "4 de 4 fixas/mês").
+ * Contagem: MESMA RÉGUA dos contratos de visitas (src/lib/contrato-visitas.ts)
+ * — visita = chamado do departamento "Campo" cujo técnico está na lista de
+ * Técnicos de Campo (field_technicians, ativos). Clientes sem visitas no
+ * período não aparecem. Se o cliente tiver contrato de visitas cadastrado,
+ * exibe a meta ao lado (ex.: "4 de 4 fixas/mês").
  *
- * Respeita o período da tela (preset mês/ano ou datas personalizadas) e as
- * buscas de cliente/técnico aplicados aos chamados já carregados (sem nova
- * query). Fonte: support_records (como o selo de visitas e o painel /contratos).
+ * v0.0.126 — CORREÇÃO NA CAUSA RAIZ do bug "acumulado no lugar do período":
+ * a base de chamados de Campo é carregada UMA ÚNICA VEZ por montagem (sem
+ * filtro de data no servidor) e o período é aplicado DEPOIS, em memória, num
+ * ÚNICO useMemo que alimenta o badge de clientes E os valores do ranking.
+ * Assim é impossível badge e contagem saírem de recortes diferentes — o bug
+ * anterior mostrava badge de dezembro (23) com valores do ano inteiro (49),
+ * sinal de que a contagem vinha de um dataset não filtrado. Sem query por
+ * período não há builder do supabase-js reutilizado entre awaits (issue #767)
+ * nem corrida entre trocas de preset: trocar o período aqui é só re-memo.
  *
- * v0.0.124: mantém a correção v0.0.122 (query reconstruída a cada lote +
- * recorte de período em memória) e imprime a versão do bundle no console ao
- * montar — serve de prova visível de que o browser está rodando ESTE build
- * (o preview já serviu bundle antigo v0.0.121 com os valores acumulados).
+ * Clientes são AGRUPADOS por nome normalizado (minúsculas, sem acentos):
+ * variantes do mesmo cliente em support_records ("Ama - Associação..." vs
+ * "AMA ASSOCIACAO...") somam numa única linha — antes viravam linhas
+ * duplicadas (avisos de React key duplicada no console).
+ *
+ * Fonte: support_records (como o selo de visitas e o painel /contratos).
  */
 
 interface RankingVisitasProps {
@@ -51,6 +59,8 @@ interface LinhaVisitas {
   nivelContrato: 'verde' | 'amarelo' | 'vermelho'
 }
 
+export const VERSAO_BUNDLE_RANKING = 'v0.0.126'
+
 export function RankingVisitasPeriodo({
   startDate,
   endDate,
@@ -61,17 +71,21 @@ export function RankingVisitasPeriodo({
 }: RankingVisitasProps) {
   const [contratos, setContratos] = useState<ClientVisitContract[] | null>(null)
   const [tecnicosCampo, setTecnicosCampo] = useState<string[] | null>(null)
-  const [records, setRecords] = useState<SupportRecord[] | null>(null)
+  /** Base COMPLETA de chamados de Campo (todos os períodos), carregada 1 vez. */
+  const [base, setBase] = useState<SupportRecord[] | null>(null)
   const [erro, setErro] = useState<string | null>(null)
 
   // Prova de bundle: imprime a versão do build no console quando o quadro
   // monta. Se o console NÃO mostrar esta linha, o browser está rodando um
-  // bundle antigo do preview (caso do bug 49 visitas em dezembro).
+  // bundle antigo do preview.
   useEffect(() => {
     // eslint-disable-next-line no-console
-    console.info('[Ranking de visitas] bundle v0.0.124 (recorte por período ativo)')
+    console.info(
+      `[Ranking de visitas] bundle ${VERSAO_BUNDLE_RANKING} (base única + recorte por período em memória)`,
+    )
   }, [])
 
+  // Base carregada UMA VEZ por montagem — trocar período/busca não refaz query.
   useEffect(() => {
     let vivo = true
     const carregar = async () => {
@@ -85,36 +99,27 @@ export function RankingVisitasPeriodo({
         setContratos(lista)
         setTecnicosCampo(tecnicos.filter((t) => t.ativo !== false).map((t) => t.tecnico))
 
-        // PostgREST corta em 1.000 linhas: busca em lotes como o fetchSupportRecords.
-        // A query é RECONSTRUÍDA a cada lote: o builder do supabase-js é mutável
-        // (issue supabase-js #767) e reusá-lo entre awaits acumula filtros/range
-        // de forma imprevisível — era isso que fazia o ranking ignorar o período.
+        // PostgREST corta em 1.000 linhas: busca em lotes. A query é
+        // RECONSTRUÍDA a cada lote (builder do supabase-js é mutável — issue
+        // supabase-js #767). SEM filtro de data: a base completa é recortada
+        // pelo período em memória (useMemo abaixo), que é a única fonte da
+        // contagem — do badge ao valor de cada linha.
         const all: SupportRecord[] = []
         const PAGE = 1000
         for (let from = 0; ; from += PAGE) {
-          let query = supabase
+          const query = supabase
             .from('support_records')
             .select('cliente, departamento, tecnico, data_chamado')
             .ilike('departamento', 'Campo')
-          if (startDate) query = query.gte('data_chamado', startDate)
-          if (endDate) query = query.lte('data_chamado', endDate)
-          const { data, error } = await query.range(from, from + PAGE - 1)
+            .range(from, from + PAGE - 1)
+          const { data, error } = await query
           if (error) throw error
           const rows = (data ?? []) as SupportRecord[]
           all.push(...rows)
           if (rows.length < PAGE) break
         }
         if (!vivo) return
-        // Recorte de período em memória, MESMA régua de comparação de strings
-        // do dashboard de horas (carregarHorasDashboard) — garantia extra de
-        // que a contagem respeita exatamente o período do resto da tela.
-        const noPeriodo = all.filter((r) => {
-          const data = (r.data_chamado ?? '').slice(0, 10)
-          if (startDate && (!data || data < startDate)) return false
-          if (endDate && (!data || data > endDate)) return false
-          return true
-        })
-        setRecords(noPeriodo)
+        setBase(all)
       } catch (err) {
         console.error('Erro ao carregar o ranking de visitas (/horas):', err)
         if (vivo) setErro('Não foi possível carregar o ranking de visitas.')
@@ -124,25 +129,62 @@ export function RankingVisitasPeriodo({
     return () => {
       vivo = false
     }
-  }, [startDate, endDate])
+  }, [])
+
+  // Recorte de período em memória — ÚNICO recorte do quadro, aplicado à base
+  // completa antes de qualquer contagem. Comparação de strings ISO
+  // (data_chamado.slice(0, 10) vs YYYY-MM-DD), mesma régua do dashboard.
+  const noPeriodo = useMemo(() => {
+    if (!base) return null
+    return base.filter((r) => {
+      const data = (r.data_chamado ?? '').slice(0, 10)
+      if (startDate && (!data || data < startDate)) return false
+      if (endDate && (!data || data > endDate)) return false
+      return true
+    })
+  }, [base, startDate, endDate])
+
+  // Diagnóstico: prova no console que badge e valores vêm do MESMO recorte.
+  useEffect(() => {
+    if (!noPeriodo) return
+    // eslint-disable-next-line no-console
+    console.info(
+      `[Ranking de visitas] período ${startDate ?? 'início'}..${endDate ?? 'fim'}: ` +
+        `${noPeriodo.length} chamado(s) de Campo no recorte`,
+    )
+  }, [noPeriodo, startDate, endDate])
 
   const linhas = useMemo<LinhaVisitas[]>(() => {
-    if (!records || !tecnicosCampo || !contratos) return []
+    if (!noPeriodo || !tecnicosCampo || !contratos) return []
 
     // Busca local de cliente/técnico — MESMA régua da tela (normalizada,
-    // substring), aplicada aos chamados já carregados, sem nova query.
+    // substring), aplicada aos chamados já recortados, sem nova query.
     const termoCliente = normalizarBuscaNome(buscaCliente)
     const termoTecnico = normalizarBuscaNome(buscaTecnico)
-    const filtrados = records.filter((r) => {
+    const filtrados = noPeriodo.filter((r) => {
       if (termoCliente && !normalizarBuscaNome(r.cliente).includes(termoCliente)) return false
       if (termoTecnico && !normalizarBuscaNome(r.tecnico).includes(termoTecnico)) return false
       return true
     })
 
     const contagem = contarVisitasPorCliente(filtrados, tecnicosCampo)
-    const lista: LinhaVisitas[] = []
+
+    // Agrupa por nome NORMALIZADO: variantes do mesmo cliente somam numa
+    // única linha (o nome exibido é o mais completo encontrado).
+    const visitasPorChave = new Map<string, number>()
+    const nomePorChave = new Map<string, string>()
     for (const [cliente, visitas] of contagem) {
+      const chave = normalizarBuscaNome(cliente)
+      if (!chave) continue
+      visitasPorChave.set(chave, (visitasPorChave.get(chave) ?? 0) + visitas)
+      const nomeAtual = nomePorChave.get(chave)
+      if (!nomeAtual || cliente.length > nomeAtual.length) nomePorChave.set(chave, cliente)
+    }
+
+    const lista: LinhaVisitas[] = []
+    for (const [chave, visitas] of visitasPorChave) {
       if (visitas <= 0) continue // cliente sem visitas não entra no ranking
+      const cliente = nomePorChave.get(chave) ?? chave
       const contrato = contratoDeVisitasDoCliente(cliente, contratos)
       const contraste = contrastarVisitas(visitas, contrato)
       lista.push({
@@ -158,7 +200,7 @@ export function RankingVisitasPeriodo({
         : a.cliente.localeCompare(b.cliente, 'pt-BR'),
     )
     return lista
-  }, [records, tecnicosCampo, contratos, buscaCliente, buscaTecnico])
+  }, [noPeriodo, tecnicosCampo, contratos, buscaCliente, buscaTecnico])
 
   if (erro) {
     return (
@@ -169,7 +211,7 @@ export function RankingVisitasPeriodo({
     )
   }
 
-  const carregando = records === null || tecnicosCampo === null || contratos === null
+  const carregando = base === null || tecnicosCampo === null || contratos === null
   const maxVisitas = linhas.reduce((acc, l) => Math.max(acc, l.visitas), 0)
 
   return (
