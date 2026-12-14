@@ -42,6 +42,7 @@ import { minutosPorTicket } from '@/lib/horas-por-ticket'
 import { separarLogsDoCliente } from '@/lib/logs-cliente'
 import { normalizarBuscaNome, filtrarLogsPorBusca } from '@/lib/busca-horas'
 import { formatarPercentual } from '@/lib/formatar'
+import { VisitasDepartamentosCards } from '@/components/relatorios/VisitasDepartamentosCards'
 
 /** Linha do bloco "Horas por técnico" (sem filtro de técnico). */
 interface LinhaTempoTecnico {
@@ -319,6 +320,9 @@ export function RelatorioCliente({
             iconClassName="bg-emerald-50 text-emerald-600"
           />
         </div>
+
+        {/* VISITAS NO PERÍODO E DEPARTAMENTOS QUE ATENDERAM */}
+        <VisitasDepartamentosCards cliente={cliente} records={recordsList} loading={loading} />
 
         {/* EVOLUÇÃO */}
         <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200/80">
