@@ -478,13 +478,27 @@ export default function Horas() {
         <p className="text-xs text-slate-400">Período: {range.label}</p>
       </div>
 
-      {/* CONTRATOS: resumo dos clientes acima do contratado (admin e colaborador) */}
-      <ContratosResumoEstouro
-        contratos={contratos}
-        mediaMensalPorCliente={mediaMensalPorCliente}
-        consumoCompletoPorCliente={consumoCompletoPorCliente}
-        titulo="Contratos de horas acima do contratado"
-      />
+      {/* CONTRATOS: resumo dos clientes acima do contratado (admin e colaborador).
+          cálculo do banco de horas + contraste ADIADO ao primeiro paint
+          (pesadoAtivo — requestIdleCallback, mesmo padrão da Visão Geral);
+          enquanto não dispara, um esqueleto ocupa o lugar do painel. */}
+      {pesadoAtivo ? (
+        <ContratosResumoEstouro
+          contratos={contratos}
+          mediaMensalPorCliente={mediaMensalPorCliente}
+          consumoCompletoPorCliente={consumoCompletoPorCliente}
+          titulo="Contratos de horas acima do contratado"
+        />
+      ) : (
+        <div
+          className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200/80"
+          role="status"
+          aria-label="Carregando contratos acima do contratado…"
+        >
+          <div className="h-4 w-56 bg-slate-100 rounded animate-pulse" />
+          <p className="sr-only">Carregando contratos acima do contratado…</p>
+        </div>
+      )}
 
       {/* CONTRATOS DE VISITAS: clientes que demandaram além das fixas / estouraram o total */}
       <SeloVisitasEstouro startDate={range.startDate} endDate={range.endDate} />

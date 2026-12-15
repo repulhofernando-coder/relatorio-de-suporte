@@ -1,9 +1,8 @@
 import { supabase } from '@/lib/supabase/client'
+
 import type { TimeLogRecord, TimeLogInsert, ImportTipo } from '@/types/horas'
-import type { FetchSupportRecordsParams } from '@/services/support'
 import {
   fetchTimeLogs,
-  fetchSupportRecords,
   fetchMinutosPorTicket,
   upsertMapeamento,
   insertTimeLogsBatch,
@@ -22,13 +21,7 @@ import {
 } from '@/lib/departamentos'
 import { dedupeHoras } from '@/lib/horas-dedupe'
 
-export {
-  fetchTimeLogs,
-  fetchSupportRecords,
-  fetchMinutosPorTicket,
-  upsertMapeamento,
-  insertTimeLogsBatch,
-}
+export { fetchTimeLogs, fetchMinutosPorTicket, upsertMapeamento, insertTimeLogsBatch }
 export { agregarHorasPorCliente, agregarHorasPorTecnico }
 export { agregarHorasPorDepartamentoCliente }
 export type { HorasPorDepartamento, HorasClienteDepto } from '@/lib/tempo-horas'
@@ -136,14 +129,19 @@ export interface HorasDashboardData {
 export async function carregarHorasDashboard(filtros: HorasFiltros): Promise<HorasDashboardData> {
   const filtroDepto = filtros.departamento
 
-  const params: FetchSupportRecordsParams = {}
-  if (filtroDepto) params.departamento = filtroDepto
+  // Recorte de período NO BANCO (v0.0.137): data_lancamento é DATE e tem
+  // índice próprio — trocar de mês não baixa mais o histórico todo. O filtro
+  // client-side abaixo permanece como SEGUNDA CAMADA (mesma régua de strings
+  // ISO; NULL/vazio ficam de fora nos dois lados). O departamento NÃO vai ao
+  // banco: casaDepartamento casa famílias de rótulo ("Linux" → "Linux N1/N2").
+  // O cruzamento com os chamados vem de fetchMinutosPorTicket (só numero +
+  // minutos — muito menor que baixar support_records inteiro).
+  const paramsLogs: { startDate?: string; endDate?: string } = {}
+  if (filtros.startDate) paramsLogs.startDate = filtros.startDate
+  if (filtros.endDate) paramsLogs.endDate = filtros.endDate
 
-  // time_logs e support_records são filtrados client-side por data/departamento
-  // para permitir cruzamento consistente pelo número do ticket.
-  const [logs, chamados, minutosPorTicket] = await Promise.all([
-    fetchTimeLogs(),
-    fetchSupportRecords(params),
+  const [logs, minutosPorTicket] = await Promise.all([
+    fetchTimeLogs(paramsLogs),
     fetchMinutosPorTicket(),
   ])
 
