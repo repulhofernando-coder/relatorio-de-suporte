@@ -36,6 +36,8 @@ import { fetchClientContracts } from '@/services/contratos'
 import type { ClientContract } from '@/services/contratos'
 import { contratoDoCliente, contrastarComContrato } from '@/lib/contrato-contraste'
 import { ContratosResumoEstouro } from '@/components/horas/ContratosResumoEstouro'
+import { PaginacaoLista, ITENS_POR_PAGINA_RANKING } from '@/components/horas/PaginacaoLista'
+import { usePaginacaoRanking } from '@/hooks/use-paginacao-ranking'
 
 type PeriodPreset =
   | 'este-mes'
@@ -276,6 +278,19 @@ export default function Horas() {
     () => visao?.porCliente.reduce((acc, c) => Math.max(acc, c.totalHoras), 0) ?? 0,
     [visao],
   )
+
+  // PAGINAÇÃO DE 5 EM 5 no ranking de clientes (v0.0.139, pedido do usuário —
+  // igual aos painéis de /contratos): só o fatiamento depende da página; a
+  // lista completa (já ordenada do maior para o menor pelo agregador) NÃO é
+  // recalculada ao trocar de página. Volta ao topo quando setor/período/busca
+  // mudam. Os totais (badge, barras) continuam da lista inteira.
+  const paginacaoClientes = usePaginacaoRanking(
+    visao?.porCliente ?? [],
+    ITENS_POR_PAGINA_RANKING,
+    `${range.label}|${departamentoFiltro}|${buscaCliente}|${buscaTecnico}`,
+  )
+  const clientesDaPagina = paginacaoClientes.itensDaPagina
+  const clientesAposPagina = paginacaoClientes.pagina * ITENS_POR_PAGINA_RANKING
 
   const porDepto = useMemo(
     () => (visao ? agregarHorasPorDepartamentoCliente(visao.logs, 5) : []),
@@ -721,7 +736,7 @@ export default function Horas() {
           </div>
 
           <div className="space-y-3">
-            {visao.porCliente.map((c, idx) => {
+            {clientesDaPagina.map((c, idx) => {
               const media = mediaMensalDe(c.cliente)
               const contraste = contrasteDe(c.cliente, media)
               return (
@@ -736,7 +751,7 @@ export default function Horas() {
                   <div className="flex items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center shrink-0">
-                        {idx + 1}
+                        {clientesAposPagina + idx + 1}
                       </span>
                       <span
                         className="font-semibold text-slate-800 truncate group-hover:text-teal-700"
@@ -789,6 +804,12 @@ export default function Horas() {
               )
             })}
           </div>
+
+          <PaginacaoLista
+            pagina={paginacaoClientes.pagina}
+            totalPaginas={paginacaoClientes.totalPaginas}
+            onMudarPagina={paginacaoClientes.mudarPagina}
+          />
         </div>
       )}
 

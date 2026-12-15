@@ -63,6 +63,10 @@ export async function deleteImportRecord(id: string): Promise<void> {
   if (error) {
     throw new Error(`Erro ao excluir importação: ${error.message}`)
   }
+
+  // Excluir uma importação remove os support_records/time_logs dela — os
+  // caches de leitura da /horas não podem servir linhas que não existem mais.
+  invalidarCachesLeitura()
 }
 
 /* ========================================================
@@ -204,6 +208,41 @@ export function desduplicarPorNumero<T extends { numero?: string | null }>(recor
   return records.filter((r, idx) => r.numero == null || ultimoIndicePorChave.get(r.numero) === idx)
 }
 
+/**
+ * CACHE DE LEITURA (v0.0.139): as bases grandes usadas em leitura pela /horas —
+ * o mapa numero→minutos (~69 mil linhas de support_records) e os lançamentos
+ * de time_logs — não podem ser baixados de novo A CADA TROCA de filtro de
+ * setor/período. O cache vale 10 minutos e é INVALIDADO em toda escrita da
+ * app (importação de chamados, importação/exclusão de horas) — nenhum número
+ * muda: é o MESMO download, servido do cache.
+ */
+const TTL_CACHE_MS = 10 * 60 * 1000
+
+let cacheMinutosPorTicket: Map<string, number> | null = null
+let promessaMinutosPorTicket: Promise<Map<string, number>> | null = null
+let stampMinutosPorTicket = 0
+
+const cacheTimeLogs = new Map<
+  string,
+  { logs: TimeLogRecord[]; stamp: number; promessa?: Promise<TimeLogRecord[]> }
+>()
+
+function chaveTimeLogs(params?: FetchTimeLogsParams): string {
+  return JSON.stringify([
+    params?.importId ?? null,
+    params?.startDate ?? null,
+    params?.endDate ?? null,
+  ])
+}
+
+/** Descarta os caches de leitura — chamado depois de QUALQUER escrita. */
+function invalidarCachesLeitura(): void {
+  cacheMinutosPorTicket = null
+  promessaMinutosPorTicket = null
+  stampMinutosPorTicket = 0
+  cacheTimeLogs.clear()
+}
+
 export async function insertSupportRecordsBatch(
   records: SupportRecordInsert[],
   onProgress?: (inserted: number, total: number) => void,
@@ -251,6 +290,7 @@ export async function insertSupportRecordsBatch(
     }
   }
 
+  invalidarCachesLeitura()
   return { inserted: totalProcessed, updated: 0 }
 }
 
@@ -638,6 +678,30 @@ export interface FetchTimeLogsParams {
 
 /** Busca paginada dos lançamentos de horas (time_logs). */
 export async function fetchTimeLogs(params?: FetchTimeLogsParams): Promise<TimeLogRecord[]> {
+  // CACHE por combinação de filtros (v0.0.139): trocar o setor na /horas refaz
+  // SOMENTE o recorte em memória sobre os logs do período — o download não é
+  // repetido (TTL 10 min; invalidado por escrita). Requisições simultâneas
+  // compartilham a mesma promessa.
+  const chave = chaveTimeLogs(params)
+  const cacheado = cacheTimeLogs.get(chave)
+  const agora = Date.now()
+  if (cacheado && agora - cacheado.stamp < TTL_CACHE_MS) return cacheado.logs
+  if (cacheado?.promessa) return cacheado.promessa
+
+  const promessa = baixarTimeLogs(params)
+    .then((logs) => {
+      cacheTimeLogs.set(chave, { logs, stamp: Date.now() })
+      return logs
+    })
+    .finally(() => {
+      const entrada = cacheTimeLogs.get(chave)
+      if (entrada && entrada.promessa === promessa) delete entrada.promessa
+    })
+  cacheTimeLogs.set(chave, { logs: [], stamp: 0, promessa })
+  return promessa
+}
+
+async function baixarTimeLogs(params: FetchTimeLogsParams | undefined): Promise<TimeLogRecord[]> {
   const PAGE = 1000
   const all: TimeLogRecord[] = []
   let from = 0
@@ -711,6 +775,8 @@ export async function insertTimeLogsBatch(
     }
   }
 
+  invalidarCachesLeitura()
+
   return inseridas
 }
 
@@ -719,31 +785,54 @@ export async function insertTimeLogsBatch(
  * o consumo de horas com os chamados já importados.
  */
 export async function fetchMinutosPorTicket(): Promise<Map<string, number>> {
-  const PAGE = 1000
-  const mapa = new Map<string, number>()
-  let from = 0
+  // CACHE (v0.0.139): o mapa inteiro (~69 mil linhas) é o mesmo em todas as
+  // combinações de filtro — trocar setor/período na /horas reusa a cópia
+  // carregada (TTL 10 min; invalidado por escrita). Antes, cada troca rebaixava
+  // tudo de novo — o maior custo da troca de setor.
+  const agora = Date.now()
+  if (cacheMinutosPorTicket && agora - stampMinutosPorTicket < TTL_CACHE_MS) {
+    return cacheMinutosPorTicket
+  }
+  if (promessaMinutosPorTicket) return promessaMinutosPorTicket
 
-  for (;;) {
-    const { data, error } = await (supabase as any)
-      .from('support_records')
-      .select('numero, tempo_atendimento_min')
-      .range(from, from + PAGE - 1)
+  const baixar = async (): Promise<Map<string, number>> => {
+    const mapa = new Map<string, number>()
+    const PAGE = 1000
+    let from = 0
 
-    if (error) {
-      throw new Error(`Erro ao cruzar chamados: ${error.message}`)
-    }
+    for (;;) {
+      const { data, error } = await (supabase as any)
+        .from('support_records')
+        .select('numero, tempo_atendimento_min')
+        .range(from, from + PAGE - 1)
 
-    const rows =
-      (data as Array<{ numero: string | null; tempo_atendimento_min: number | null }>) || []
-    for (const r of rows) {
-      if (r.numero && r.tempo_atendimento_min !== null) {
-        mapa.set(String(r.numero), r.tempo_atendimento_min)
+      if (error) {
+        throw new Error(`Erro ao cruzar chamados: ${error.message}`)
       }
+
+      const rows =
+        (data as Array<{ numero: string | null; tempo_atendimento_min: number | null }>) || []
+      for (const r of rows) {
+        if (r.numero && r.tempo_atendimento_min !== null) {
+          mapa.set(String(r.numero), r.tempo_atendimento_min)
+        }
+      }
+
+      if (rows.length < PAGE) break
+      from += PAGE
     }
 
-    if (rows.length < PAGE) break
-    from += PAGE
+    return mapa
   }
 
-  return mapa
+  promessaMinutosPorTicket = baixar()
+    .then((mapa) => {
+      cacheMinutosPorTicket = mapa
+      stampMinutosPorTicket = Date.now()
+      return mapa
+    })
+    .finally(() => {
+      promessaMinutosPorTicket = null
+    })
+  return promessaMinutosPorTicket
 }

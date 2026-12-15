@@ -5,9 +5,13 @@ import { Button } from '@/components/ui/button'
  * Controles de paginação de lista (10 por página): anterior/próximo, números
  * de página clicáveis em janela deslizante (sempre 1, a atual, a última e as
  * vizinhas, com "…" nos saltos) e indicador "Página X de Y". Usado nos painéis
- * de contratos de horas e de visitas em /contratos.
+ * de contratos de horas e de visitas em /contratos e nos rankings de clientes
+ * por horas (/horas) e de visitas por cliente (/visitas).
  */
 export const ITENS_POR_PAGINA = 10
+
+/** Rankings de horas e de visitas: listagem quebrada de 5 em 5 (pedido v0.0.139). */
+export const ITENS_POR_PAGINA_RANKING = 5
 
 /** Quantas páginas são mostradas por inteiro antes de recorrer a elipses. */
 const LIMITE_SEM_ELIPSE = 7

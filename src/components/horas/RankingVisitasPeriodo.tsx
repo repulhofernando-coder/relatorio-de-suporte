@@ -8,6 +8,8 @@ import {
 } from '@/lib/contrato-visitas'
 import { normalizarBuscaNome } from '@/lib/busca-horas'
 import { useVisitasBase } from '@/hooks/use-visitas-base'
+import { usePaginacaoRanking } from '@/hooks/use-paginacao-ranking'
+import { PaginacaoLista, ITENS_POR_PAGINA_RANKING } from '@/components/horas/PaginacaoLista'
 import type { ContrasteVisitas } from '@/lib/contrato-visitas'
 import type { SupportRecord } from '@/types/support'
 import { FiltroTecnicoAlerta } from '@/components/visitas/FiltroTecnicoAlerta'
@@ -41,6 +43,11 @@ import { FiltroTecnicoAlerta } from '@/components/visitas/FiltroTecnicoAlerta'
  * variantes do mesmo cliente em support_records ("Ama - Associação..." vs
  * "AMA ASSOCIACAO...") somam numa única linha.
  *
+ * v0.0.139 — PAGINAÇÃO DE 5 EM 5: listagem quebrada de 5 em 5 (igual aos
+ * painéis de /contratos), sempre do maior para o menor (o sort desc já vem
+ * acima). A paginação troca de página sem recalcular o ranking (memo intacto);
+ * a numeração das posições continua da página anterior (6, 7, 8…).
+ *
  * Fonte: support_records (como o selo de visitas e o painel /contratos).
  */
 
@@ -61,7 +68,7 @@ interface LinhaVisitas {
   nivelContrato: 'verde' | 'amarelo' | 'vermelho'
 }
 
-export const VERSAO_BUNDLE_RANKING = 'v0.0.136'
+export const VERSAO_BUNDLE_RANKING = 'v0.0.139'
 
 export function RankingVisitasPeriodo({
   startDate,
@@ -159,6 +166,11 @@ export function RankingVisitasPeriodo({
     return lista
   }, [noPeriodo, tecnicosCampo, contratos, buscaCliente, buscaTecnico, base, startDate, endDate])
 
+  const { pagina, totalPaginas, itensDaPagina, mudarPagina, resetar } = usePaginacaoRanking(
+    linhas,
+    ITENS_POR_PAGINA_RANKING,
+  )
+
   if (erro) {
     return (
       <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5 print:hidden">
@@ -209,7 +221,7 @@ export function RankingVisitasPeriodo({
         </div>
       ) : (
         <div className="space-y-3">
-          {linhas.map((l, idx) => (
+          {itensDaPagina.map((l, idx) => (
             <div
               key={l.cliente}
               className={`space-y-1.5 rounded-lg -mx-2 px-2 py-1 transition-colors ${
@@ -225,7 +237,7 @@ export function RankingVisitasPeriodo({
               <div className="flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center shrink-0">
-                    {idx + 1}
+                    {pagina * ITENS_POR_PAGINA_RANKING + idx + 1}
                   </span>
                   <span
                     className="font-semibold text-slate-800 truncate group-hover:text-teal-700"
@@ -269,6 +281,8 @@ export function RankingVisitasPeriodo({
           ))}
         </div>
       )}
+
+      <PaginacaoLista pagina={pagina} totalPaginas={totalPaginas} onMudarPagina={mudarPagina} />
     </div>
   )
 }
