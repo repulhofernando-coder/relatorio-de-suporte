@@ -15,7 +15,7 @@ import { CountUp } from '@/components/dashboard/CountUp'
 import type { SupportRecord } from '@/types/support'
 
 /**
- * Caixinhas de resumo de VISITAS (/horas) — mesmo estilo visual dos cards de
+ * Caixinhas de resumo de VISITAS (/visitas) — mesmo estilo visual dos cards de
  * horas da própria tela (brancos, borda arredondada, ícone à esquerda, rótulo
  * em maiúsculas e valor grande). Aparecem logo acima do "Ranking de visitas
  * no período".

@@ -44,6 +44,8 @@ interface LinhaRisco {
 export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
   // Base compartilhada do hook: contratos + técnicos de campo + chamados de
   // Campo com o período recortado NO BANCO (mesma base do ranking e do resumo).
+  // SEM filtro de técnico aqui: a régua de CONTRATO conta o cliente inteiro
+  // (comportamento da /horas preservado — nada muda de régua).
   const { contratos, tecnicosCampo, base, erro } = useVisitasBase({
     startDate,
     endDate,

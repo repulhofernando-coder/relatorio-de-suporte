@@ -8,10 +8,12 @@ import {
 } from '@/lib/contrato-visitas'
 import { normalizarBuscaNome } from '@/lib/busca-horas'
 import { useVisitasBase } from '@/hooks/use-visitas-base'
+import type { ContrasteVisitas } from '@/lib/contrato-visitas'
 import type { SupportRecord } from '@/types/support'
+import { FiltroTecnicoAlerta } from '@/components/visitas/FiltroTecnicoAlerta'
 
 /**
- * Ranking de VISITAS realizadas no período (/horas) — mesma estética do quadro
+ * Ranking de VISITAS realizadas no período (/visitas) — mesma estética do quadro
  * "Ranking de clientes por horas" da mesma tela: nome do cliente + quantidade
  * de visitas, ordenado do maior para o menor.
  *
@@ -186,6 +188,8 @@ export function RankingVisitasPeriodo({
         Visitas realizadas por cliente em {periodoLabel} — chamados da fila Campo com técnico de
         campo. Passe o mouse ou toque no cliente para ver os chamados.
       </p>
+
+      <FiltroTecnicoAlerta tecnico={buscaTecnico} />
 
       {carregando ? (
         <div className="space-y-3" aria-busy="true" aria-label="Carregando ranking de visitas">

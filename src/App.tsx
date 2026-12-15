@@ -12,6 +12,7 @@ import Importacoes from './pages/Importacoes'
 import Mapeamentos from './pages/Mapeamentos'
 import Chamados from './pages/Chamados'
 import Horas from './pages/Horas'
+import Visitas from './pages/Visitas'
 import Contratos from './pages/Contratos'
 import Satisfacao from './pages/Satisfacao'
 import Equipes from './pages/Equipes'
@@ -54,6 +55,7 @@ const App = () => (
             <Route path="/mapeamentos" element={<Mapeamentos />} />
             <Route path="/chamados" element={<Chamados />} />
             <Route path="/horas" element={<Horas />} />
+            <Route path="/visitas" element={<Visitas />} />
             <Route path="/contratos" element={<Contratos />} />
             <Route path="/satisfacao" element={<Satisfacao />} />
             <Route path="/equipes" element={<Equipes />} />

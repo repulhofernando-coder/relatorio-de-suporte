@@ -36,9 +36,6 @@ import { fetchClientContracts } from '@/services/contratos'
 import type { ClientContract } from '@/services/contratos'
 import { contratoDoCliente, contrastarComContrato } from '@/lib/contrato-contraste'
 import { ContratosResumoEstouro } from '@/components/horas/ContratosResumoEstouro'
-import { SeloVisitasEstouro } from '@/components/horas/SeloVisitasEstouro'
-import { RankingVisitasPeriodo } from '@/components/horas/RankingVisitasPeriodo'
-import { ResumoVisitasCards } from '@/components/horas/ResumoVisitasCards'
 
 type PeriodPreset =
   | 'este-mes'
@@ -119,7 +116,7 @@ export default function Horas() {
 
   // Adiamento do cálculo PESADO (v0.0.136): o fetchTimeLogs (histórico completo
   // de lançamentos, ~14 mil linhas) e o contraste de contratos/banco de horas
-  // esperam o paint inicial — os cards de horas e o ranking de visitas entram
+  // esperam o paint inicial — os cards de horas e os rankings entram
   // primeiro, com skeleton no lugar do resumo de contratos. Mesmo padrão da
   // Visão Geral (v0.0.134): requestIdleCallback com timeout de 1,5s e fallback
   // de 300ms. NENHUM número muda — só QUANDO cada painel aparece.
@@ -335,11 +332,10 @@ export default function Horas() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Horas / Visitas
+            Horas
           </h1>
           <p className="text-sm text-slate-500 mt-0.5 font-medium">
-            Lançamentos de tempo por ticket do Movidesk (chamados resolvidos) e contratos de horas e
-            de visitas
+            Lançamentos de tempo por ticket do Movidesk (chamados resolvidos) e contratos de horas
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -481,7 +477,10 @@ export default function Horas() {
       {/* CONTRATOS: resumo dos clientes acima do contratado (admin e colaborador).
           cálculo do banco de horas + contraste ADIADO ao primeiro paint
           (pesadoAtivo — requestIdleCallback, mesmo padrão da Visão Geral);
-          enquanto não dispara, um esqueleto ocupa o lugar do painel. */}
+          enquanto não dispara, um esqueleto ocupa o lugar do painel.
+          Os blocos de VISITAS (selo de contratos, 4 caixinhas de resumo e
+          ranking do período) MIGRARAM para a página própria /visitas (v0.0.137)
+          — aqui fica só o que é de HORAS. */}
       {pesadoAtivo ? (
         <ContratosResumoEstouro
           contratos={contratos}
@@ -499,30 +498,6 @@ export default function Horas() {
           <p className="sr-only">Carregando contratos acima do contratado…</p>
         </div>
       )}
-
-      {/* CONTRATOS DE VISITAS: clientes que demandaram além das fixas / estouraram o total */}
-      <SeloVisitasEstouro startDate={range.startDate} endDate={range.endDate} />
-
-      {/* RESUMO DE VISITAS DO PERÍODO: 4 cards no mesmo estilo dos cards de
-          horas — MESMA base e recorte do ranking abaixo (Campo + técnico de
-          campo, recorte do período em memória) */}
-      <ResumoVisitasCards
-        startDate={range.startDate}
-        endDate={range.endDate}
-        buscaCliente={buscaCliente}
-        buscaTecnico={buscaTecnico}
-      />
-
-      {/* RANKING DE VISITAS DO PERÍODO: mesma régua dos contratos de visitas
-          (Campo + técnico de campo), clientes com ao menos 1 visita */}
-      <RankingVisitasPeriodo
-        startDate={range.startDate}
-        endDate={range.endDate}
-        periodoLabel={range.label}
-        buscaCliente={buscaCliente}
-        buscaTecnico={buscaTecnico}
-        aoAbrirCliente={navegarParaChamadosDoCliente}
-      />
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5">
