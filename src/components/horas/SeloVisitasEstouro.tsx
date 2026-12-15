@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { CalendarCheck, TriangleAlert } from 'lucide-react'
-import { supabase } from '@/lib/supabase/client'
+import { useVisitasBase } from '@/hooks/use-visitas-base'
 import {
   contarVisitasPorCliente,
   contratoDeVisitasDoCliente,
@@ -17,13 +17,11 @@ import type { SupportRecord } from '@/types/support'
  * de estouro de horas em /horas, ContratosResumoEstouro): carrega os contratos
  * de visitas e os chamados de Campo e lista os clientes em risco.
  *
- * v0.0.126 — mesma correção na causa raiz do RankingVisitasPeriodo: a base
- * completa de chamados de Campo é carregada UMA VEZ por montagem (sem filtro
- * de data no servidor — sem builder do supabase-js reutilizado entre awaits,
- * issue #767, e sem corrida entre trocas de preset) e o período é aplicado
- * DEPOIS, em memória, num ÚNICO useMemo que alimenta as contagens. A chave do
- * cliente é o nome NORMALIZADO, para variantes do mesmo cliente somarem numa
- * linha só.
+ * v0.0.136 — BASE COMPARTILHADA (hook useVisitasBase): contratos de visitas,
+ * técnicos de campo e chamados de Campo com o período recortado NO BANCO
+ * (gte/lte em data_chamado, índices da v0.0.134), reconstruindo a query a cada
+ * lote (issue #767). O recorte em memória abaixo é a SEGUNDA CAMADA (régua
+ * v0.0.126 preservada).
  *
  * v0.0.128 — FIM DAS DUPLICATE KEYS: a chave do agrupamento é o cliente do
  * CONTRATO quando ele existe. Variantes em support_records que resolvem para
@@ -44,56 +42,14 @@ interface LinhaRisco {
 }
 
 export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
-  const [contratos, setContratos] = useState<ClientVisitContract[] | null>(null)
-  const [tecnicosCampo, setTecnicosCampo] = useState<string[] | null>(null)
-  /** Base COMPLETA de chamados de Campo (todos os períodos), carregada 1 vez. */
-  const [base, setBase] = useState<SupportRecord[] | null>(null)
-  const [erro, setErro] = useState<string | null>(null)
-
-  // Base carregada UMA VEZ por montagem — trocar período não refaz query.
-  useEffect(() => {
-    let vivo = true
-    const carregar = async () => {
-      setErro(null)
-      try {
-        const [lista, tecnicosCampo] = await Promise.all([
-          fetchClientVisitContracts(),
-          fetchFieldTechnicians(),
-        ])
-        if (!vivo) return
-        setContratos(lista)
-        setTecnicosCampo(tecnicosCampo.filter((t) => t.ativo !== false).map((t) => t.tecnico))
-
-        // PostgREST corta em 1.000 linhas: busca em lotes como o fetchSupportRecords.
-        // A query é RECONSTRUÍDA a cada lote: o builder do supabase-js é mutável
-        // (issue supabase-js #767). SEM filtro de data: o recorte do período é
-        // feito em memória (useMemo abaixo), única fonte das contagens.
-        const all: SupportRecord[] = []
-        const PAGE = 1000
-        for (let from = 0; ; from += PAGE) {
-          const query = supabase
-            .from('support_records')
-            .select('cliente, departamento, tecnico, data_chamado')
-            .ilike('departamento', 'Campo')
-            .range(from, from + PAGE - 1)
-          const { data, error } = await query
-          if (error) throw error
-          const rows = (data ?? []) as SupportRecord[]
-          all.push(...rows)
-          if (rows.length < PAGE) break
-        }
-        if (!vivo) return
-        setBase(all)
-      } catch (err) {
-        console.error('Erro ao carregar contratos de visitas (selo /horas):', err)
-        if (vivo) setErro('Não foi possível carregar os contratos de visitas.')
-      }
-    }
-    carregar()
-    return () => {
-      vivo = false
-    }
-  }, [])
+  // Base compartilhada do hook: contratos + técnicos de campo + chamados de
+  // Campo com o período recortado NO BANCO (mesma base do ranking e do resumo).
+  const { contratos, tecnicosCampo, base, erro } = useVisitasBase({
+    startDate,
+    endDate,
+    origem: 'selo',
+    mensagemErro: 'Não foi possível carregar os contratos de visitas.',
+  })
 
   // Recorte de período em memória — ÚNICO recorte, comparando strings ISO
   // (data_chamado.slice(0, 10) vs YYYY-MM-DD), mesma régua do dashboard.

@@ -117,11 +117,41 @@ export default function Horas() {
     Map<string, Record<string, number>>
   >(new Map())
 
+  // Adiamento do cálculo PESADO (v0.0.136): o fetchTimeLogs (histórico completo
+  // de lançamentos, ~14 mil linhas) e o contraste de contratos/banco de horas
+  // esperam o paint inicial — os cards de horas e o ranking de visitas entram
+  // primeiro, com skeleton no lugar do resumo de contratos. Mesmo padrão da
+  // Visão Geral (v0.0.134): requestIdleCallback com timeout de 1,5s e fallback
+  // de 300ms. NENHUM número muda — só QUANDO cada painel aparece.
+  const [pesadoAtivo, setPesadoAtivo] = useState(false)
+  useEffect(() => {
+    if (pesadoAtivo) return
+    const disparar = () => setPesadoAtivo(true)
+    const ric = (window as any).requestIdleCallback as
+      | ((cb: () => void, opts?: { timeout: number }) => number)
+      | undefined
+    let timer: number | undefined
+    if (typeof ric === 'function') {
+      ric(disparar, { timeout: 1500 })
+    } else {
+      timer = window.setTimeout(disparar, 300)
+    }
+    return () => {
+      if (typeof ric === 'function' && (window as any).cancelIdleCallback) {
+        ;(window as any).cancelIdleCallback(1)
+      }
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [pesadoAtivo])
+
   // Lista de departamentos disponíveis: união dos rótulos de time_logs
   // (normalizados para o nome natural do setor), das metas de Equipes e dos
   // departamentos de chamados — inclui setores que só existem nas horas.
-  // A MESMA busca alimenta o consumo histórico do banco de horas.
+  // A MESMA busca alimenta o consumo histórico do banco de horas. O fetch de
+  // time_logs SÓ DISPARA depois do primeiro paint (pesadoAtivo); o select de
+  // departamentos começa só com as metas de Equipes.
   useEffect(() => {
+    if (!pesadoAtivo) return
     fetchTimeLogs()
       .then((logs) => {
         setDepartamentosEmUso(uniaoDepartamentosHoras(logs.map((l) => l.departamento)))
@@ -140,7 +170,7 @@ export default function Horas() {
         )
       })
       .catch((err) => console.error('Erro ao buscar metas de equipes:', err))
-  }, [])
+  }, [pesadoAtivo])
 
   const carregar = useCallback(
     async (comRefresh = false) => {
@@ -222,13 +252,17 @@ export default function Horas() {
   )
   const mediaMensalDe = (cliente: string) => mediaMensalPorCliente.get(cliente) ?? null
 
-  // Contraste por cliente: cumulativos usam o consumo da JANELA COMPLETA (banco
-  // de horas); não cumulativos, o do período da tela — regra anterior intacta.
+  // Contraste por cliente APENAS depois do paint inicial (pesadoAtivo): a
+  // comparação com o contrato/banco de horas espera o consumo completo chegar;
+  // antes disso as linhas do ranking aparecem sem selo (sem número alterado —
+  // o selo entra quando o dado chega). Antes o contraste rodava já no primeiro
+  // render, junto do carregamento pesado.
   const contrasteDe = useCallback(
     (
       cliente: string,
       doPeriodo: { mediaHorasPorMes: number | null; consumoPorMes?: Record<string, number> } | null,
     ) => {
+      if (!pesadoAtivo) return null
       const contrato = contratoDoCliente(cliente, contratos)
       if (!contrato) return null
       const consumo = consumoParaContraste(
@@ -238,7 +272,7 @@ export default function Horas() {
       )
       return contrastarComContrato(doPeriodo?.mediaHorasPorMes ?? null, contrato, consumo)
     },
-    [contratos, consumoCompletoPorCliente],
+    [pesadoAtivo, contratos, consumoCompletoPorCliente],
   )
 
   const maxHorasCliente = useMemo(

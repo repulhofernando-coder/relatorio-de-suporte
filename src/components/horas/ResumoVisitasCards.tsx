@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { MapPin, CalendarDays, Users, UserRound } from 'lucide-react'
-import { supabase } from '@/lib/supabase/client'
+import { useVisitasBase } from '@/hooks/use-visitas-base'
 import {
   contarVisitasPorCliente,
   contratoDeVisitasDoCliente,
@@ -27,12 +27,14 @@ import type { SupportRecord } from '@/types/support'
  * variantes de grafia ("Pelog" / "Pelog, Mundo Open Tecnologia") somam numa
  * linha só.
  *
- * v0.0.132 — MESMA BASE ÚNICA e MESMO RECORTE DE PERÍODO EM MEMÓRIA do
- * ranking (correção v0.0.126): a base de chamados de Campo é carregada UMA
- * ÚNICA VEZ por montagem, SEM filtro de data no servidor, e o período
- * (startDate/endDate do range ativo) é aplicado DEPOIS, em memória, num
- * ÚNICO useMemo que alimenta os 4 cards. Impossível o card mostrar acumulado
- * quando o filtro é de mês (bug antigo das "49 visitas da Pelog").
+ * v0.0.136 — MESMA BASE ÚNICA (hook useVisitasBase) e MESMO RECORTE DE
+ * PERÍODO EM MEMÓRIA do ranking (correção v0.0.126): a base de chamados de
+ * Campo vem do hook, que recorta o período NO BANCO (gte/lte em data_chamado,
+ * índices da v0.0.134 — só o intervalo filtrado é baixado; no preset "Tudo" o
+ * hook baixa a base completa). O período do range ativo é aplicado DEPOIS, em
+ * memória, num ÚNICO useMemo que alimenta os 4 cards (SEGUNDA CAMADA).
+ * Impossível o card mostrar acumulado quando o filtro é de mês (bug antigo
+ * das "49 visitas da Pelog").
  *
  * Cards:
  * 1. Visitas no período — total no recorte (soma das contagens por cliente);
@@ -158,61 +160,20 @@ export function ResumoVisitasCards({
   buscaCliente = '',
   buscaTecnico = '',
 }: ResumoVisitasCardsProps) {
-  const [contratos, setContratos] = useState<ClientVisitContract[] | null>(null)
-  const [tecnicosCampo, setTecnicosCampo] = useState<string[] | null>(null)
-  /** Base COMPLETA de chamados de Campo (todos os períodos), carregada 1 vez. */
-  const [base, setBase] = useState<SupportRecord[] | null>(null)
-  const [erro, setErro] = useState<string | null>(null)
+  // Base compartilhada do hook: contratos + técnicos de campo + chamados de
+  // Campo com o período recortado NO BANCO (mesma base do ranking e do selo).
+  const { contratos, tecnicosCampo, base, erro } = useVisitasBase({
+    startDate,
+    endDate,
+    origem: 'resumo',
+    mensagemErro: 'Não foi possível carregar o resumo de visitas.',
+  })
 
   // Prova de bundle: se o console NÃO mostrar esta linha, o browser está
   // rodando um bundle antigo do preview.
   useEffect(() => {
     // eslint-disable-next-line no-console
-    console.info('[Resumo de visitas] bundle v0.0.132 (mesma base e recorte do ranking de visitas)')
-  }, [])
-
-  // Base carregada UMA VEZ por montagem — trocar período/busca não refaz query.
-  // Query RECONSTRUÍDA a cada lote (builder do supabase-js é mutável — issue
-  // supabase-js #767). SEM filtro de data no servidor: o período é aplicado
-  // em memória no useMemo abaixo, única fonte dos 4 cards.
-  useEffect(() => {
-    let vivo = true
-    const carregar = async () => {
-      setErro(null)
-      try {
-        const [lista, tecnicos] = await Promise.all([
-          fetchClientVisitContracts(),
-          fetchFieldTechnicians(),
-        ])
-        if (!vivo) return
-        setContratos(lista)
-        setTecnicosCampo(tecnicos.filter((t) => t.ativo !== false).map((t) => t.tecnico))
-
-        const all: SupportRecord[] = []
-        const PAGE = 1000
-        for (let from = 0; ; from += PAGE) {
-          const query = supabase
-            .from('support_records')
-            .select('cliente, departamento, tecnico, data_chamado')
-            .ilike('departamento', 'Campo')
-            .range(from, from + PAGE - 1)
-          const { data, error } = await query
-          if (error) throw error
-          const rows = (data ?? []) as SupportRecord[]
-          all.push(...rows)
-          if (rows.length < PAGE) break
-        }
-        if (!vivo) return
-        setBase(all)
-      } catch (err) {
-        console.error('Erro ao carregar o resumo de visitas (/horas):', err)
-        if (vivo) setErro('Não foi possível carregar o resumo de visitas.')
-      }
-    }
-    carregar()
-    return () => {
-      vivo = false
-    }
+    console.info('[Resumo de visitas] bundle v0.0.136 (base do hook useVisitasBase)')
   }, [])
 
   const resumo = useMemo<ResumoVisitas | null>(() => {
