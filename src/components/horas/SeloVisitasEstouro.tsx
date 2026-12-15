@@ -33,6 +33,8 @@ import type { SupportRecord } from '@/types/support'
 interface SeloVisitasProps {
   startDate?: string // YYYY-MM-DD
   endDate?: string // YYYY-MM-DD
+  /** Filtro de cliente em memória (mesma régua do ranking — substring). */
+  buscaCliente?: string
 }
 
 interface LinhaRisco {
@@ -41,7 +43,7 @@ interface LinhaRisco {
   nivel: 'amarelo' | 'vermelho'
 }
 
-export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
+export function SeloVisitasEstouro({ startDate, endDate, buscaCliente = '' }: SeloVisitasProps) {
   // Base compartilhada do hook: contratos + técnicos de campo + chamados de
   // Campo com o período recortado NO BANCO (mesma base do ranking e do resumo).
   // SEM filtro de técnico aqui: a régua de CONTRATO conta o cliente inteiro
@@ -68,7 +70,15 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
 
   const linhas = useMemo<LinhaRisco[]>(() => {
     if (!noPeriodo || !tecnicosCampo || !contratos) return []
-    const contagem = contarVisitasPorCliente(noPeriodo, tecnicosCampo)
+
+    // Filtro de cliente em memória — MESMA régua do ranking e dos cards
+    // (normalizado, substring, sobre os chamados já recortados, sem query).
+    const termoCliente = normalizarBuscaNome(buscaCliente)
+    const filtrados = termoCliente
+      ? noPeriodo.filter((r) => normalizarBuscaNome(r.cliente).includes(termoCliente))
+      : noPeriodo
+
+    const contagem = contarVisitasPorCliente(filtrados, tecnicosCampo)
 
     // AGRUPAMENTO POR CONTRATO: a chave de cada linha é o cliente do CONTRATO
     // quando ele existe (senão o nome normalizado do registro). Assim variantes
@@ -111,7 +121,7 @@ export function SeloVisitasEstouro({ startDate, endDate }: SeloVisitasProps) {
           : 1,
     )
     return risco
-  }, [noPeriodo, tecnicosCampo, contratos])
+  }, [noPeriodo, tecnicosCampo, contratos, buscaCliente])
 
   if (erro) {
     return (

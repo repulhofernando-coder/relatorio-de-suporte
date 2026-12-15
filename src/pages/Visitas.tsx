@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Building2 } from 'lucide-react'
 import { MapPin, RefreshCw, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,6 +21,14 @@ import { ResumoVisitasCards } from '@/components/horas/ResumoVisitasCards'
  * useVisitasBase, agrupamento pelo cliente do CONTRATO — v0.0.128, e recorte
  * do período no banco + em memória). Os números são os mesmos que eram
  * exibidos em /horas (dez. → Pelog 1; mês passado → Pelog 4).
+ *
+ * v0.0.140 — FILTRO DE CLIENTE + LINK PARA /CHAMADOS: ao lado do filtro de
+ * técnico há agora um campo "Buscar por cliente", com o MESMO padrão — texto
+ * aplicado em memória sobre a base já carregada (sem nova query), afetando os
+ * três blocos (selo, cards e ranking) e combinável com o filtro de técnico.
+ * O nome do cliente no ranking fica clicável (mesmo comportamento do ranking
+ * de clientes por horas da /horas) e leva para /chamados filtrado por esse
+ * cliente, mantendo o período ativo — os chamados das visitas dele.
  */
 
 type PeriodPreset =
@@ -78,6 +88,7 @@ const PRESETS: { id: PeriodPreset; label: string }[] = [
 ]
 
 export default function Visitas() {
+  const navigate = useNavigate()
   const [preset, setPreset] = useState<PeriodPreset>('tudo')
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
@@ -87,6 +98,10 @@ export default function Visitas() {
   // Filtro de TÉCNICO em memória (sem nova query): o hook devolve a base
   // recortada pelo período no banco; trocar o técnico refiltra essa base.
   const [buscaTecnico, setBuscaTecnico] = useState('')
+  // Filtro de CLIENTE em memória — MESMO padrão do técnico: texto aplicado
+  // sobre a base já carregada (normalizado, substring), afeta selo + cards +
+  // ranking e combina com o filtro de técnico.
+  const [buscaCliente, setBuscaCliente] = useState('')
   // Chave de remontagem dos painéis (botão Atualizar refaz a query do período).
   const [chaveRefresh, setChaveRefresh] = useState(0)
 
@@ -114,6 +129,19 @@ export default function Visitas() {
     // painéis → o hook refaz a query do período ativo).
     setRange((r) => ({ ...r }))
     setChaveRefresh((k) => k + 1)
+  }
+
+  // Link do ranking → /chamados: MESMO padrão do ranking de clientes por
+  // horas da /horas — nome do cliente + período ativo; a régua de visitas é
+  // fixa em Campo, então o filtro de departamento acompanha ("Campo").
+  const navegarParaChamadosDoCliente = (cliente: string) => {
+    const params = new URLSearchParams()
+    params.set('cliente', cliente)
+    if (preset !== 'personalizado') params.set('periodo', preset)
+    if (range.startDate) params.set('startDate', range.startDate)
+    if (range.endDate) params.set('endDate', range.endDate)
+    params.set('departamento', 'Campo')
+    navigate(`/chamados?${params.toString()}`)
   }
 
   return (
@@ -196,18 +224,33 @@ export default function Visitas() {
           )}
         </div>
 
-        {/* Busca por técnico: aplica em memória sobre a base já carregada —
-            trocar o técnico NÃO refaz o download (recorte de período no banco,
-            filtro de técnico aqui). */}
-        <div className="relative max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
-          <Input
-            value={buscaTecnico}
-            onChange={(e) => setBuscaTecnico(e.target.value)}
-            placeholder="Buscar por técnico"
-            aria-label="Filtrar visitas por técnico"
-            className="h-9 pl-9 text-xs rounded-xl border-slate-200 focus:border-teal-500"
-          />
+        {/* Busca por CLIENTE e TÉCNICO — mesmo padrão da /horas (nome
+            normalizado, substring), aplicados em memória sobre a base já
+            carregada: trocar um deles NÃO refaz o download (recorte de período
+            no banco, filtros aqui) e os dois combinam entre si. */}
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1 max-w-md">
+            <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+            <Input
+              value={buscaCliente}
+              onChange={(e) => setBuscaCliente(e.target.value)}
+              placeholder="Buscar por cliente"
+              aria-label="Filtrar visitas por cliente"
+              autoComplete="off"
+              className="h-9 pl-9 text-xs rounded-xl border-slate-200 focus:border-teal-500"
+            />
+          </div>
+          <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+            <Input
+              value={buscaTecnico}
+              onChange={(e) => setBuscaTecnico(e.target.value)}
+              placeholder="Buscar por técnico"
+              aria-label="Filtrar visitas por técnico"
+              autoComplete="off"
+              className="h-9 pl-9 text-xs rounded-xl border-slate-200 focus:border-teal-500"
+            />
+          </div>
         </div>
         <p className="text-xs text-slate-400">Período: {range.label}</p>
       </div>
@@ -217,6 +260,7 @@ export default function Visitas() {
         key={`selo-${chaveRefresh}`}
         startDate={range.startDate}
         endDate={range.endDate}
+        buscaCliente={buscaCliente}
       />
 
       {/* RESUMO DO PERÍODO: 4 caixinhas — total de visitas, média por dia útil,
@@ -225,6 +269,7 @@ export default function Visitas() {
         key={`resumo-${chaveRefresh}`}
         startDate={range.startDate}
         endDate={range.endDate}
+        buscaCliente={buscaCliente}
         buscaTecnico={buscaTecnico}
       />
 
@@ -235,7 +280,9 @@ export default function Visitas() {
         startDate={range.startDate}
         endDate={range.endDate}
         periodoLabel={range.label}
+        buscaCliente={buscaCliente}
         buscaTecnico={buscaTecnico}
+        aoAbrirCliente={navegarParaChamadosDoCliente}
       />
     </div>
   )

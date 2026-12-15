@@ -48,6 +48,12 @@ import { FiltroTecnicoAlerta } from '@/components/visitas/FiltroTecnicoAlerta'
  * acima). A paginação troca de página sem recalcular o ranking (memo intacto);
  * a numeração das posições continua da página anterior (6, 7, 8…).
  *
+ * v0.0.140 — LINK PARA /CHAMADOS: com aoAbrirCliente definido, a linha do
+ * cliente fica clicável (e acessível via teclado: role=button + Enter/Espaço)
+ * e leva para /chamados filtrado por esse cliente + período ativo — mesmo
+ * comportamento do ranking de clientes por horas da /horas. A busca de
+ * cliente/técnico reseta a paginação para a página 1 (chaveReset).
+ *
  * Fonte: support_records (como o selo de visitas e o painel /contratos).
  */
 
@@ -68,7 +74,7 @@ interface LinhaVisitas {
   nivelContrato: 'verde' | 'amarelo' | 'vermelho'
 }
 
-export const VERSAO_BUNDLE_RANKING = 'v0.0.139'
+export const VERSAO_BUNDLE_RANKING = 'v0.0.140'
 
 export function RankingVisitasPeriodo({
   startDate,
@@ -91,7 +97,7 @@ export function RankingVisitasPeriodo({
   useMemo(() => {
     // eslint-disable-next-line no-console
     console.info(
-      `[Ranking de visitas] bundle ${VERSAO_BUNDLE_RANKING} (base do hook useVisitasBase — recorte do período NO BANCO + em memória alimenta badge E linhas)`,
+      `[Ranking de visitas] bundle ${VERSAO_BUNDLE_RANKING} (base do hook useVisitasBase — recorte do período NO BANCO + em memória alimenta badge E linhas; filtro de cliente + link para /chamados)`,
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -166,9 +172,12 @@ export function RankingVisitasPeriodo({
     return lista
   }, [noPeriodo, tecnicosCampo, contratos, buscaCliente, buscaTecnico, base, startDate, endDate])
 
-  const { pagina, totalPaginas, itensDaPagina, mudarPagina, resetar } = usePaginacaoRanking(
+  // Volta à página 1 quando período/buscas mudam (chaveReset do hook).
+  const chaveReset = `${periodoLabel}|${startDate ?? ''}|${endDate ?? ''}|${buscaCliente}|${buscaTecnico}`
+  const { pagina, totalPaginas, itensDaPagina, mudarPagina } = usePaginacaoRanking(
     linhas,
     ITENS_POR_PAGINA_RANKING,
+    chaveReset,
   )
 
   if (erro) {
@@ -198,7 +207,7 @@ export function RankingVisitasPeriodo({
       </div>
       <p className="text-xs text-slate-500 -mt-2 mb-4">
         Visitas realizadas por cliente em {periodoLabel} — chamados da fila Campo com técnico de
-        campo. Passe o mouse ou toque no cliente para ver os chamados.
+        campo. Clique no cliente para ver os chamados dele em Chamados.
       </p>
 
       <FiltroTecnicoAlerta tecnico={buscaTecnico} />
@@ -225,9 +234,28 @@ export function RankingVisitasPeriodo({
             <div
               key={l.cliente}
               className={`space-y-1.5 rounded-lg -mx-2 px-2 py-1 transition-colors ${
-                aoAbrirCliente ? 'cursor-pointer group hover:bg-teal-50/60' : ''
+                aoAbrirCliente
+                  ? 'cursor-pointer group hover:bg-teal-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500'
+                  : ''
               }`}
               onClick={() => aoAbrirCliente?.(l.cliente)}
+              onKeyDown={
+                aoAbrirCliente
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        aoAbrirCliente(l.cliente)
+                      }
+                    }
+                  : undefined
+              }
+              role={aoAbrirCliente ? 'button' : undefined}
+              tabIndex={aoAbrirCliente ? 0 : undefined}
+              aria-label={
+                aoAbrirCliente
+                  ? `Ver os chamados de ${l.cliente} em Chamados (período: ${periodoLabel} · Campo)`
+                  : undefined
+              }
               title={
                 aoAbrirCliente
                   ? `Ver os chamados de ${l.cliente} em Chamados (período: ${periodoLabel} · Campo)`
@@ -240,7 +268,7 @@ export function RankingVisitasPeriodo({
                     {pagina * ITENS_POR_PAGINA_RANKING + idx + 1}
                   </span>
                   <span
-                    className="font-semibold text-slate-800 truncate group-hover:text-teal-700"
+                    className="font-semibold text-slate-800 truncate group-hover:text-teal-700 group-focus-visible:text-teal-700"
                     title={l.cliente}
                   >
                     {l.cliente}
